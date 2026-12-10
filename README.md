@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 
-# Yeti's Playground
+<p align="center">
+  <img src="public/yetis-playground-horizontal-white-text-3000w.png" alt="Yeti's Playground" width="640">
+</p>
 
 A browser playground for Sui Move. Write a package, build it, and deploy it to testnet or mainnet.
 
