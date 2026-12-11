@@ -121,8 +121,40 @@ export default function EditorGrid(props: EditorGridProps) {
 }
 
 function TabRow({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const row = ref.current;
+    if (!row) return;
+    // A mouse wheel scrolls the strip sideways, so tabs past the edge stay reachable
+    // without a visible scrollbar.
+    const onWheel = (event: WheelEvent) => {
+      if (row.scrollWidth <= row.clientWidth || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+      row.scrollLeft += event.deltaY;
+      event.preventDefault();
+    };
+    row.addEventListener('wheel', onWheel, { passive: false });
+    return () => row.removeEventListener('wheel', onWheel);
+  }, []);
+
+  useEffect(() => {
+    const row = ref.current;
+    const active = row?.querySelector<HTMLElement>('[data-active-tab="true"]');
+    if (!row || !active) return;
+    // Keep the active tab in view. Only the strip scrolls, never its ancestors.
+    const left = active.offsetLeft - row.offsetLeft;
+    const right = left + active.offsetWidth;
+    if (left < row.scrollLeft) row.scrollLeft = left - 8;
+    else if (right > row.scrollLeft + row.clientWidth) row.scrollLeft = right - row.clientWidth + 8;
+  });
+
   return (
-    <div className="flex h-9 shrink-0 items-end gap-1 overflow-x-auto border-b px-2" style={{ borderColor: 'var(--color-hairline)' }}>
+    <div
+      ref={ref}
+      role="tablist"
+      className="tabs-scroll flex h-9 shrink-0 items-end gap-1 px-2"
+      style={{ boxShadow: 'inset 0 -1px 0 var(--color-hairline)' }}
+    >
       {children}
     </div>
   );
@@ -271,7 +303,8 @@ function FileTab({
 }) {
   return (
     <div
-      className={`flex h-8 w-fit max-w-[16rem] min-w-0 items-center gap-0.5 border-b-2 pl-2 pr-1 ${active ? '-mb-px' : ''}`}
+      data-active-tab={active ? 'true' : undefined}
+      className="flex h-8 w-fit max-w-[16rem] min-w-0 shrink-0 items-center gap-0.5 border-b-2 pl-2 pr-1"
       style={{ borderColor: active ? 'var(--color-accent)' : 'transparent' }}
       onDragOver={(event) => {
         if (!draggedKind(event.dataTransfer.types)) return;

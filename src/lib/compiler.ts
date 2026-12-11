@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { ensureFramework } from './framework';
+import { ensureFramework, pinFrameworkRev } from './framework';
 import { mvrDependencies, resolveMvrAddress, withMvrAddresses } from './mvr';
 import { filesForNetwork, normalizeDependencyId, rootGitFromOrigin } from './packages';
 import type { CompileResult, FileMap, NetworkName, ProjectOrigin } from './types';
@@ -14,12 +14,14 @@ export async function prepareBuildFiles(
   const network = options?.network ?? 'testnet';
   const prepared = filesForNetwork(files, network);
   const framework = ensureFramework(prepared.files, network);
-  const resolved = await assignExternalAddresses(framework.files, network);
+  const pinned = pinFrameworkRev(framework.files, network);
+  const resolved = await assignExternalAddresses(pinned.files, network);
   return {
     files: resolved.files,
     notes: [
       prepared.rewritten ? `Framework rev set to framework/${network} for this build` : '',
       ...framework.notes,
+      ...pinned.notes,
       ...resolved.notes,
     ].filter(Boolean),
   };

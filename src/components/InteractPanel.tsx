@@ -2,7 +2,7 @@
 
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { useDAppKit } from '@mysten/dapp-kit-react';
 import { isValidSuiAddress } from '@mysten/sui/utils';
 import { useSessionSigner } from '@/components/SessionSigner';
@@ -31,6 +31,10 @@ export default function InteractPanel({
   packageId,
   files,
   origin,
+  wide = false,
+  expanded = false,
+  canExpand = false,
+  onToggleExpand,
   onClose,
   onUpgraded,
 }: {
@@ -39,6 +43,11 @@ export default function InteractPanel({
   packageId: string | null;
   files: FileMap;
   origin?: ProjectOrigin;
+  /** Two-column layout once the drawer is wide enough. */
+  wide?: boolean;
+  expanded?: boolean;
+  canExpand?: boolean;
+  onToggleExpand?: () => void;
   onClose: () => void;
   onUpgraded: (packageId: string) => void;
 }) {
@@ -236,115 +245,232 @@ export default function InteractPanel({
     }
   };
 
-  return (
-    <div className="flex h-full min-h-0 flex-col text-[13px]" style={{ background: 'var(--color-surface)' }}>
-      <div className="flex items-center justify-between px-3 py-3">
-        <p className="text-[11px] font-medium uppercase tracking-wider" style={{ color: 'var(--color-ink-subtle)' }}>Interact</p>
-        <button type="button" aria-label="Hide interact" title="Hide interact" onClick={onClose} className="h-11 w-11 rounded-md md:h-7 md:w-7" style={{ color: 'var(--color-ink-subtle)' }}>×</button>
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-3 pb-4">
-        <form className="flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); void loadPackage(draft); }}>
-          <label className="text-[12px]" style={{ color: 'var(--color-ink-subtle)' }}>Package id</label>
-          <input
-            aria-label="Package id"
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            placeholder="0x…"
-            className="h-11 rounded-xl border px-3 md:h-10"
-            style={{ background: 'var(--color-canvas)', color: 'var(--color-ink-strong)', borderColor: 'var(--color-hairline)' }}
-          />
-          <button type="submit" disabled={loading} className="h-11 rounded-full text-[13px] font-semibold disabled:opacity-50 md:h-9" style={{ background: 'var(--color-ink-strong)', color: 'var(--color-canvas)' }}>
-            {loading ? 'Reading…' : 'Load package'}
-          </button>
-        </form>
-        {deploymentsFor(records, projectId, network).length > 0 && (
-          <div className="flex flex-col gap-1">
-            <p className="text-[12px]" style={{ color: 'var(--color-ink-subtle)' }}>Published from this project</p>
-            {deploymentsFor(records, projectId, network).slice(0, 4).map((record) => (
-              <button key={record.packageId} type="button" onClick={() => { setDraft(record.packageId); void loadPackage(record.packageId); }} className="truncate text-left underline" style={{ color: 'var(--color-accent-soft)' }}>
-                {shortAddress(record.packageId)}{record.upgradeCapId ? ' · cap saved' : ''}
-              </button>
-            ))}
-          </div>
-        )}
-        {selectedModule && selected && (
-          <>
-            <label className="flex flex-col gap-1">
+  const recent = deploymentsFor(records, projectId, network);
+  const fieldClass = 'h-10 w-full min-w-0 rounded-xl border px-3 text-[13px] outline-none transition-colors focus:border-[var(--color-accent)]';
+  const fieldStyle = { background: 'var(--color-canvas)', color: 'var(--color-ink-strong)', borderColor: 'var(--color-hairline)' } as const;
+  const mono = { fontFamily: 'var(--font-mono)' } as const;
+
+  const callSection = (
+    <Section title="Call a function" hint={loadedId ? shortAddress(loadedId) : 'Load a package'} icon="bolt">
+      <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); void loadPackage(draft); }}>
+        <input
+          aria-label="Package id"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          placeholder="Package id 0x…"
+          className={fieldClass}
+          style={{ ...fieldStyle, ...mono }}
+        />
+        <button type="submit" disabled={loading} className="h-10 shrink-0 rounded-xl px-3.5 text-[13px] font-semibold disabled:opacity-50" style={{ background: 'var(--color-ink-strong)', color: 'var(--color-canvas)' }}>
+          {loading ? 'Reading…' : 'Load'}
+        </button>
+      </form>
+      {recent.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {recent.slice(0, 4).map((record) => (
+            <button
+              key={record.packageId}
+              type="button"
+              onClick={() => { setDraft(record.packageId); void loadPackage(record.packageId); }}
+              className="inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] transition-colors hover:bg-[var(--color-surface-2)]"
+              style={{ borderColor: 'var(--color-hairline)', color: 'var(--color-accent-soft)', ...mono }}
+              title={record.packageId}
+            >
+              {shortAddress(record.packageId)}
+              {record.upgradeCapId && <Badge tone="ok">cap</Badge>}
+            </button>
+          ))}
+        </div>
+      )}
+      {!selectedModule && !error && (
+        <p className="mt-3 rounded-xl border border-dashed px-3 py-4 text-center text-[12.5px]" style={{ borderColor: 'var(--color-hairline)', color: 'var(--color-ink-subtle)' }}>
+          Deploy a build or paste a package id to list its modules and functions.
+        </p>
+      )}
+      {selectedModule && selected && (
+        <div className="mt-3 flex flex-col gap-3">
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="flex min-w-0 flex-col gap-1 text-[11.5px] font-medium uppercase tracking-wider" style={{ color: 'var(--color-ink-subtle)' }}>
               Module
-              <select aria-label="Module" value={selected.module} onChange={(event) => { setModuleName(event.target.value); setFunctionName(''); setValues([]); }} className="h-11 rounded-xl border px-2 md:h-10" style={{ background: 'var(--color-canvas)', borderColor: 'var(--color-hairline)' }}>
+              <select aria-label="Module" value={selected.module} onChange={(event) => { setModuleName(event.target.value); setFunctionName(''); setValues([]); }} className={fieldClass} style={{ ...fieldStyle, ...mono }}>
                 {modules.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
               </select>
             </label>
-            <label className="flex flex-col gap-1">
+            <label className="flex min-w-0 flex-col gap-1 text-[11.5px] font-medium uppercase tracking-wider" style={{ color: 'var(--color-ink-subtle)' }}>
               Function
-              <select aria-label="Function" value={selected.name} onChange={(event) => { setFunctionName(event.target.value); setValues([]); }} className="h-11 rounded-xl border px-2 md:h-10" style={{ background: 'var(--color-canvas)', borderColor: 'var(--color-hairline)' }}>
+              <select aria-label="Function" value={selected.name} onChange={(event) => { setFunctionName(event.target.value); setValues([]); }} className={fieldClass} style={{ ...fieldStyle, ...mono }}>
                 {selectedModule.functions.map((item) => (
                   <option key={item.name} value={item.name}>{item.name}{item.isEntry ? ' · entry' : ''}</option>
                 ))}
               </select>
             </label>
-            <p style={{ color: 'var(--color-ink-subtle)' }}>{signature(selected)}</p>
-            {selected.typeParameterCount > 0 && (
-              <input aria-label="Type arguments" value={typeArguments} onChange={(event) => setTypeArguments(event.target.value)} placeholder="0x2::sui::SUI" className="h-11 rounded-xl border px-3 md:h-10" style={{ background: 'var(--color-canvas)', borderColor: 'var(--color-hairline)' }} />
-            )}
-            {parameters.map((parameter, index) => parameter.txContext ? null : (
-              <label key={`${parameter.label}-${index}`} className="flex flex-col gap-1">
-                <span>{parameter.label} · {describeType(parameter.type)}</span>
-                <input
-                  aria-label={describeType(parameter.type)}
-                  value={values[index] ?? ''}
-                  placeholder={placeholderFor(parameter.kind)}
-                  onChange={(event) => {
-                    const next = [...values];
-                    next[index] = event.target.value;
-                    setValues(next);
-                  }}
-                  className="h-11 rounded-xl border px-3 md:h-10"
-                  style={{ background: 'var(--color-canvas)', borderColor: 'var(--color-hairline)' }}
-                />
-              </label>
-            ))}
-            <div className="flex gap-2">
-              <button type="button" disabled={calling || selected.visibility === 'private'} title={selected.visibility === 'private' ? 'A signed call needs a public or entry function.' : 'Sign and execute'} onClick={() => { void run('call'); }} className="h-11 flex-1 rounded-full text-[13px] font-semibold disabled:opacity-40 md:h-9" style={{ background: 'var(--color-accent)', color: 'var(--color-accent-ink)' }}>
-                {calling ? 'Running…' : 'Call'}
-              </button>
-              <button type="button" disabled={calling} title="Read-only dev inspect" onClick={() => { void run('inspect'); }} className="h-11 flex-1 rounded-full text-[13px] font-semibold disabled:opacity-40 md:h-9" style={{ background: 'var(--color-surface-2)', color: 'var(--color-ink-strong)' }}>
-                Dev inspect
-              </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge tone={selected.visibility === 'private' ? 'muted' : 'accent'}>{selected.visibility}</Badge>
+            {selected.isEntry && <Badge tone="accent">entry</Badge>}
+            <code className="min-w-0 break-all rounded-lg px-2 py-1 text-[11.5px]" style={{ background: 'var(--color-surface-2)', color: 'var(--color-ink)', ...mono }}>{signature(selected)}</code>
+          </div>
+          {selected.typeParameterCount > 0 && (
+            <input aria-label="Type arguments" value={typeArguments} onChange={(event) => setTypeArguments(event.target.value)} placeholder="0x2::sui::SUI" className={fieldClass} style={{ ...fieldStyle, ...mono }} />
+          )}
+          {parameters.map((parameter, index) => parameter.txContext ? null : (
+            <label key={`${parameter.label}-${index}`} className="flex min-w-0 flex-col gap-1">
+              <span className="flex min-w-0 items-center gap-2 text-[12px]" style={{ color: 'var(--color-ink)' }}>
+                <span className="truncate font-medium">{parameter.label}</span>
+                <Badge tone="type">{describeType(parameter.type)}</Badge>
+              </span>
+              <input
+                aria-label={describeType(parameter.type)}
+                value={values[index] ?? ''}
+                placeholder={placeholderFor(parameter.kind)}
+                onChange={(event) => {
+                  const next = [...values];
+                  next[index] = event.target.value;
+                  setValues(next);
+                }}
+                className={fieldClass}
+                style={{ ...fieldStyle, ...mono }}
+              />
+            </label>
+          ))}
+          <div className="flex gap-2">
+            <button type="button" disabled={calling || selected.visibility === 'private'} title={selected.visibility === 'private' ? 'A signed call needs a public or entry function.' : 'Sign and execute'} onClick={() => { void run('call'); }} className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl text-[13px] font-semibold disabled:opacity-40" style={{ background: 'linear-gradient(180deg, var(--color-accent), color-mix(in srgb, var(--color-accent) 78%, black))', color: 'var(--color-accent-ink)', boxShadow: '0 6px 18px color-mix(in srgb, var(--color-accent) 35%, transparent)' }}>
+              {calling && <span className="spinner" aria-hidden="true" />}
+              {calling ? 'Running…' : 'Call'}
+            </button>
+            <button type="button" disabled={calling} title="Read-only dev inspect" onClick={() => { void run('inspect'); }} className="h-10 flex-1 rounded-xl border text-[13px] font-semibold disabled:opacity-40" style={{ background: 'var(--color-surface-2)', borderColor: 'var(--color-hairline)', color: 'var(--color-ink-strong)' }}>
+              Dev inspect
+            </button>
+          </div>
+        </div>
+      )}
+      {error && <p className="mt-3 rounded-xl px-3 py-2 text-[12.5px]" style={{ background: 'color-mix(in srgb, var(--color-danger) 14%, transparent)', color: 'var(--color-danger)' }}>{error}</p>}
+      {result && <div className="mt-3"><ResultView network={network} result={result} /></div>}
+    </Section>
+  );
+
+  const objectsSection = (
+    <Section
+      title="Owned objects"
+      hint={session.address ? `${objects.length}` : 'No account'}
+      icon="cube"
+      action={session.address ? <button type="button" className="h-7 rounded-full px-2.5 text-[12px] transition-colors hover:bg-[var(--color-surface-2)]" style={{ color: 'var(--color-accent-soft)' }} onClick={() => { void refreshObjects(session.address ?? ''); }}>Refresh</button> : undefined}
+    >
+      {!session.address && <p style={{ color: 'var(--color-ink-subtle)' }}>Connect an account to list its objects.</p>}
+      {objectsError && <p style={{ color: 'var(--color-danger)' }}>{objectsError}</p>}
+      {session.address && objects.length === 0 && !objectsError && <p style={{ color: 'var(--color-ink-subtle)' }}>No objects yet. Deploy or call a function to create some.</p>}
+      <ul className="flex max-h-72 flex-col gap-1.5 overflow-y-auto">
+        {objects.map((object) => (
+          <li key={object.objectId} className="rounded-xl border px-3 py-2" style={{ borderColor: 'var(--color-hairline)', background: 'var(--color-surface-2)' }}>
+            <div className="flex items-center justify-between gap-2">
+              <a className="truncate text-[12.5px] underline-offset-2 hover:underline" style={{ color: 'var(--color-accent-soft)', ...mono }} href={explorerObjectUrl(network, object.objectId)} target="_blank" rel="noreferrer">{shortAddress(object.objectId)}</a>
+              <Badge tone="type">{object.type.split('::').pop()?.split('<')[0] ?? 'object'}</Badge>
             </div>
+            <span className="mt-1 block truncate text-[11px]" style={{ color: 'var(--color-ink-subtle)', ...mono }} title={object.type}>{object.type}</span>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+
+  const upgradeSection = (
+    <Section title="UpgradeCap" hint={saved?.upgradeCapId ? 'Saved' : 'Not saved'} icon="key" defaultOpen={Boolean(saved?.upgradeCapId)}>
+      <p style={{ color: 'var(--color-ink-subtle)' }}>
+        {saved?.upgradeCapId ? <>UpgradeCap <span style={mono}>{shortAddress(saved.upgradeCapId)}</span> is saved for this package.</> : 'Paste an UpgradeCap id to upgrade a package you published before.'}
+      </p>
+      <input aria-label="UpgradeCap id" value={capDraft} onChange={(event) => setCapDraft(event.target.value)} placeholder={saved?.upgradeCapId ?? '0x…'} className={`${fieldClass} mt-2`} style={{ ...fieldStyle, ...mono }} />
+      <button type="button" disabled={calling || !loadedId} title="Build an upgrade and publish it with the saved cap" onClick={() => { void upgrade(); }} className="mt-2 h-10 w-full rounded-xl text-[13px] font-semibold disabled:opacity-40" style={{ background: 'var(--color-ink-strong)', color: 'var(--color-canvas)' }}>
+        Upgrade package
+      </button>
+    </Section>
+  );
+
+  return (
+    <div className="flex h-full min-h-0 flex-col overflow-hidden text-[13px] md:rounded-[18px]" style={{ color: 'var(--color-ink)' }}>
+      <div className="flex shrink-0 items-center gap-2 border-b px-4 py-3" style={{ borderColor: 'var(--color-hairline)' }}>
+        <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl" style={{ background: 'color-mix(in srgb, var(--color-accent) 18%, transparent)', color: 'var(--color-accent-soft)' }}>
+          <Icon name="bolt" />
+        </span>
+        <div className="min-w-0">
+          <p className="text-[14px] font-semibold leading-tight" style={{ color: 'var(--color-ink-strong)' }}>Interact</p>
+          <p className="truncate text-[11.5px]" style={{ color: 'var(--color-ink-subtle)' }}>{loadedId ? <span style={mono}>{shortAddress(loadedId)}</span> : 'Call, inspect and upgrade packages'}</p>
+        </div>
+        <span className="ml-auto inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[11px] font-semibold capitalize" style={{ borderColor: 'var(--color-hairline)', color: network === 'mainnet' ? '#F5B26B' : '#7EE0B5' }}>
+          <span className="h-1.5 w-1.5 rounded-full" style={{ background: 'currentColor' }} />
+          {network}
+        </span>
+        {canExpand && onToggleExpand && (
+          <button type="button" aria-label={expanded ? 'Shrink interact panel' : 'Expand interact panel'} title={expanded ? 'Shrink' : 'Expand wider'} aria-pressed={expanded} onClick={onToggleExpand} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[var(--color-surface-2)]" style={{ color: 'var(--color-ink-subtle)' }}>
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+              {expanded
+                ? <path d="M9.5 2.5v4h4M6.5 13.5v-4h-4M9.5 6.5l4.5-4.5M6.5 9.5 2 14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                : <path d="M10 2h4v4M6 14H2v-4M14 2 9 7M2 14l5-5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />}
+            </svg>
+          </button>
+        )}
+        <button type="button" aria-label="Hide interact" title="Slide closed" onClick={onClose} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[var(--color-surface-2)] md:h-8 md:w-8" style={{ color: 'var(--color-ink-subtle)' }}>
+          <svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.2 L8 6 L4 9.8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        </button>
+      </div>
+      <div className={`interact-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-3 ${wide ? 'grid grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] content-start gap-3' : 'flex flex-col gap-3'}`}>
+        {wide ? (
+          <>
+            <div className="flex min-w-0 flex-col gap-3">{callSection}</div>
+            <div className="flex min-w-0 flex-col gap-3">{objectsSection}{upgradeSection}</div>
+          </>
+        ) : (
+          <>
+            {callSection}
+            {objectsSection}
+            {upgradeSection}
           </>
         )}
-        {error && <p style={{ color: 'var(--color-danger)' }}>{error}</p>}
-        {result && <ResultView network={network} result={result} />}
-        <div className="border-t pt-3" style={{ borderColor: 'var(--color-hairline)' }}>
-          <p className="text-[11px] font-medium uppercase tracking-wider" style={{ color: 'var(--color-ink-subtle)' }}>Upgrade</p>
-          <p className="mt-2" style={{ color: 'var(--color-ink-subtle)' }}>
-            {saved?.upgradeCapId ? `UpgradeCap ${shortAddress(saved.upgradeCapId)} is saved for this package.` : 'Paste an UpgradeCap id to upgrade a package you published before.'}
-          </p>
-          <input aria-label="UpgradeCap id" value={capDraft} onChange={(event) => setCapDraft(event.target.value)} placeholder={saved?.upgradeCapId ?? '0x…'} className="mt-2 h-11 w-full rounded-xl border px-3 md:h-10" style={{ background: 'var(--color-canvas)', borderColor: 'var(--color-hairline)' }} />
-          <button type="button" disabled={calling || !loadedId} title="Build an upgrade and publish it with the saved cap" onClick={() => { void upgrade(); }} className="mt-2 h-11 w-full rounded-full text-[13px] font-semibold disabled:opacity-40 md:h-9" style={{ background: 'var(--color-ink-strong)', color: 'var(--color-canvas)' }}>
-            Upgrade package
-          </button>
-        </div>
-        <div className="border-t pt-3" style={{ borderColor: 'var(--color-hairline)' }}>
-          <div className="flex items-center justify-between">
-            <p className="text-[11px] font-medium uppercase tracking-wider" style={{ color: 'var(--color-ink-subtle)' }}>Owned objects</p>
-            {session.address && <button type="button" className="underline" onClick={() => { void refreshObjects(session.address ?? ''); }}>Refresh</button>}
-          </div>
-          {!session.address && <p className="mt-2" style={{ color: 'var(--color-ink-subtle)' }}>Connect an account to list its objects.</p>}
-          {objectsError && <p className="mt-2" style={{ color: 'var(--color-danger)' }}>{objectsError}</p>}
-          <ul className="mt-2 flex flex-col gap-2">
-            {objects.map((object) => (
-              <li key={object.objectId}>
-                <a className="underline" href={explorerObjectUrl(network, object.objectId)} target="_blank" rel="noreferrer">{shortAddress(object.objectId)}</a>
-                <span className="mt-0.5 block truncate" style={{ color: 'var(--color-ink-subtle)' }}>{object.type}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
       </div>
     </div>
   );
+}
+
+type IconName = 'bolt' | 'cube' | 'key';
+
+function Icon({ name }: { name: IconName }) {
+  const paths: Record<IconName, string> = {
+    bolt: 'M9 1.5 3.5 9h4L7 14.5 12.5 7h-4z',
+    cube: 'M8 1.8 13.5 5v6L8 14.2 2.5 11V5zM2.5 5 8 8.2 13.5 5M8 8.2v6',
+    key: 'M10.5 2.5a3 3 0 1 1-2.6 4.5L3 12v1.5h2V12h1.5v-1.5H8l.9-.9a3 3 0 0 1 1.6-7.1z',
+  };
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+      <path d={paths[name]} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function Section({ title, hint, icon, action, defaultOpen = true, children }: { title: string; hint?: string; icon: IconName; action?: ReactNode; defaultOpen?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <section className="min-w-0 rounded-2xl border" style={{ borderColor: 'var(--color-hairline)', background: 'color-mix(in srgb, var(--color-canvas) 55%, transparent)' }}>
+      <div className="flex items-center gap-2 px-3 py-2.5">
+        <button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+          <span style={{ color: 'var(--color-accent-soft)' }}><Icon name={icon} /></span>
+          <span className="truncate text-[12px] font-semibold uppercase tracking-wider" style={{ color: 'var(--color-ink-strong)' }}>{title}</span>
+          {hint && <span className="truncate text-[11.5px]" style={{ color: 'var(--color-ink-subtle)' }}>{hint}</span>}
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" className="ml-auto shrink-0 transition-transform" style={{ transform: open ? 'rotate(90deg)' : undefined, color: 'var(--color-ink-subtle)' }}><path d="M4 2.2 L8 6 L4 9.8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        </button>
+        {action}
+      </div>
+      {open && <div className="border-t px-3 pb-3 pt-3" style={{ borderColor: 'var(--color-hairline)' }}>{children}</div>}
+    </section>
+  );
+}
+
+function Badge({ tone, children }: { tone: 'accent' | 'type' | 'ok' | 'muted'; children: ReactNode }) {
+  const styles: Record<typeof tone, CSSProperties> = {
+    accent: { background: 'color-mix(in srgb, var(--color-accent) 20%, transparent)', color: 'var(--color-accent-soft)' },
+    type: { background: 'var(--color-surface-2)', color: 'var(--color-ink)', fontFamily: 'var(--font-mono)' },
+    ok: { background: 'rgb(52 211 153 / 0.16)', color: '#6EE7B7' },
+    muted: { background: 'var(--color-surface-2)', color: 'var(--color-ink-subtle)' },
+  };
+  return <span className="inline-flex h-5 max-w-full shrink-0 items-center truncate rounded-md px-1.5 text-[10.5px] font-semibold" style={styles[tone]}>{children}</span>;
 }
 
 function signature(fn: MoveFunctionView): string {
@@ -355,8 +481,8 @@ function signature(fn: MoveFunctionView): string {
 
 function ResultView({ network, result }: { network: NetworkName; result: ExecutionView }) {
   return (
-    <div className="rounded-xl border p-3" style={{ borderColor: 'var(--color-hairline)' }}>
-      <p style={{ color: result.ok ? 'var(--color-ink-strong)' : 'var(--color-danger)' }}>{result.ok ? 'Succeeded' : result.error}</p>
+    <div className="rounded-xl border p-3 text-[12.5px]" style={{ borderColor: result.ok ? 'rgb(52 211 153 / 0.35)' : 'color-mix(in srgb, var(--color-danger) 40%, transparent)', background: 'var(--color-surface-2)' }}>
+      <p className="font-semibold" style={{ color: result.ok ? '#6EE7B7' : 'var(--color-danger)' }}>{result.ok ? 'Succeeded' : result.error}</p>
       {result.gas && <p className="mt-1">Gas {result.gas}</p>}
       {result.returns.length > 0 && <p className="mt-1 break-all">Return {result.returns.join(', ')}</p>}
       {result.events.map((event) => (

@@ -40,6 +40,15 @@ const WalletBar = dynamic(() => import('@/components/WalletBar'), { ssr: false }
 const PANEL_KEY = 'yeti-playground-panels';
 const FILES_DEFAULT = 240;
 const OUTPUT_DEFAULT = 192;
+const GUIDE_KEY = 'yeti-playground-guide-w';
+const GUIDE_DEFAULT = 340;
+const INTERACT_DEFAULT = 420;
+
+const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
+
+function stripAnsi(text: string): string {
+  return text.replace(ANSI, '');
+}
 
 function readPanels() {
   if (typeof window === 'undefined') return { files: FILES_DEFAULT, output: OUTPUT_DEFAULT };
@@ -88,7 +97,11 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
   const [outputOpen, setOutputOpen] = useState(true);
   const [filesWidth, setFilesWidth] = useState(FILES_DEFAULT);
   const [outputHeight, setOutputHeight] = useState(OUTPUT_DEFAULT);
-  const [interactWidth, setInteractWidth] = useState(340);
+  const [interactWidth, setInteractWidth] = useState(INTERACT_DEFAULT);
+  const [interactWide, setInteractWide] = useState(false);
+  const [interactResizing, setInteractResizing] = useState(false);
+  const [guideWidth, setGuideWidth] = useState(GUIDE_DEFAULT);
+  const [guideMode, setGuideMode] = useState<'dock' | 'float' | 'sheet'>('dock');
   const [pendingDelete, setPendingDelete] = useState<{ path: string; folder: boolean } | null>(null);
   const [skipDeletePrompt, setSkipDeletePrompt] = useState(false);
   const cancelDeleteRef = useRef<HTMLButtonElement>(null);
@@ -96,7 +109,8 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
   const columnRef = useRef<HTMLDivElement>(null);
   const filesWidthRef = useRef(FILES_DEFAULT);
   const outputHeightRef = useRef(OUTPUT_DEFAULT);
-  const interactWidthRef = useRef(340);
+  const interactWidthRef = useRef(INTERACT_DEFAULT);
+  const guideWidthRef = useRef(GUIDE_DEFAULT);
   const layoutRef = useRef<EditorNode>(singlePane(''));
   const activePaneRef = useRef('pane-1');
   const projectRef = useRef<Project | null>(null);
@@ -183,6 +197,40 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
     outputHeightRef.current = OUTPUT_DEFAULT;
     setOutputHeight(OUTPUT_DEFAULT);
     savePanels(filesWidthRef.current, OUTPUT_DEFAULT);
+  };
+
+  useEffect(() => {
+    const dock = window.matchMedia('(min-width: 1100px)');
+    const phone = window.matchMedia('(max-width: 767px)');
+    const apply = () => setGuideMode(dock.matches ? 'dock' : phone.matches ? 'sheet' : 'float');
+    apply();
+    const saved = Number(localStorage.getItem(GUIDE_KEY));
+    if (Number.isFinite(saved) && saved >= 260 && saved <= 560) {
+      guideWidthRef.current = saved;
+      setGuideWidth(saved);
+    }
+    dock.addEventListener('change', apply);
+    phone.addEventListener('change', apply);
+    return () => {
+      dock.removeEventListener('change', apply);
+      phone.removeEventListener('change', apply);
+    };
+  }, []);
+
+  const resizeGuide = (delta: number) => {
+    const max = Math.min(560, (frameRef.current?.clientWidth ?? 1200) * 0.4);
+    const clamped = Math.min(max, Math.max(260, guideWidthRef.current + delta));
+    guideWidthRef.current = clamped;
+    setGuideWidth(clamped);
+    localStorage.setItem(GUIDE_KEY, String(clamped));
+  };
+
+  const resizeInteract = (delta: number) => {
+    const max = Math.max(360, (frameRef.current?.clientWidth ?? 1200) - 120);
+    const clamped = Math.min(max, Math.max(320, interactWidthRef.current - delta));
+    interactWidthRef.current = clamped;
+    setInteractWidth(clamped);
+    setInteractWide(false);
   };
 
   useEffect(() => {
@@ -459,7 +507,9 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
     }
     setTesting(true);
     setOutput(`Running ${found.length} #[test] function${found.length === 1 ? '' : 's'}…`);
-    const result = await runMoveTests(project.files, { network, origin: project.origin });
+    const raw = await runMoveTests(project.files, { network, origin: project.origin });
+    // The Move test runner colours its report with ANSI codes. The Output panel is plain text.
+    const result = 'error' in raw ? { ...raw, error: stripAnsi(raw.error) } : { ...raw, output: stripAnsi(raw.output) };
     const listed = found.map((item) => `${item.module}::${item.name}`).join('\n');
     if ('error' in result) {
       setOutput([`Test runner: ${result.error}`, ...result.notes, listed, `Local command: ${localTestCommand()}`].filter(Boolean).join('\n'));
@@ -685,8 +735,23 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
 
         {guideOpen && (
           <>
-            <button type="button" aria-label="Hide guide" className="absolute inset-0 z-20 bg-black/35 md:hidden" onClick={() => setGuideOpen(false)} />
-            <aside className="absolute inset-y-0 left-0 z-30 flex w-[min(22rem,92vw)] flex-col border-r md:static md:z-auto md:w-[320px]" style={{ background: 'var(--color-surface)', borderColor: 'var(--color-hairline)' }}>
+            {guideMode !== 'dock' && (
+              <button type="button" aria-label="Hide guide" className="fade-in absolute inset-0 z-20 bg-black/40" onClick={() => setGuideOpen(false)} />
+            )}
+            <aside
+              data-guide-mode={guideMode}
+              className={guideMode === 'dock'
+                ? 'slide-in-left relative flex min-w-0 shrink-0 flex-col border-r'
+                : guideMode === 'float'
+                  ? 'slide-in-left absolute inset-y-2 left-2 z-30 flex w-[min(400px,calc(100%-4rem))] flex-col overflow-hidden rounded-[18px] border shadow-2xl'
+                  : 'slide-in-up absolute inset-x-0 bottom-0 z-30 flex max-h-[78%] min-h-[45%] flex-col overflow-hidden rounded-t-[22px] border-t shadow-2xl'}
+              style={{
+                width: guideMode === 'dock' ? guideWidth : undefined,
+                background: 'var(--color-surface)',
+                borderColor: 'var(--color-hairline)',
+                backdropFilter: guideMode === 'dock' ? undefined : 'blur(22px) saturate(1.4)',
+              }}
+            >
               <TutorialGuide
                 tutorial={tutorialById(activeTutorial)}
                 step={guideStep}
@@ -695,8 +760,12 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
                 onAction={runTutorialAction}
                 onStart={startTutorial}
                 onClose={() => setGuideOpen(false)}
+                variant={guideMode}
               />
             </aside>
+            {guideMode === 'dock' && (
+              <Sash axis="x" label="Resize guide" onMove={resizeGuide} onReset={() => { guideWidthRef.current = GUIDE_DEFAULT; setGuideWidth(GUIDE_DEFAULT); localStorage.setItem(GUIDE_KEY, String(GUIDE_DEFAULT)); }} />
+            )}
           </>
         )}
 
@@ -793,28 +862,89 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
             )}
           </div>
         </div>
-        {interactOpen && <div className="hidden md:contents"><Sash axis="x" label="Resize interact" onMove={(delta) => {
-          const next = (interactWidthRef.current || 340) - delta;
-          const clamped = Math.min(520, Math.max(280, next));
-          interactWidthRef.current = clamped;
-          setInteractWidth(clamped);
-        }} onReset={() => { interactWidthRef.current = 340; setInteractWidth(340); }} /></div>}
         {interactOpen && (
-          <>
-            <button type="button" aria-label="Hide interact" className="absolute inset-0 z-20 bg-black/35 md:hidden" onClick={() => setInteractOpen(false)} />
-            <aside className="absolute inset-y-0 right-0 z-30 flex w-[min(24rem,92vw)] flex-col border-l md:static md:z-auto md:w-[var(--interact-w)]" style={{ '--interact-w': `${interactWidth}px`, background: 'var(--color-surface)', borderColor: 'var(--color-hairline)' } as React.CSSProperties}>
-              <InteractPanel
-                projectId={project.id}
-                network={network}
-                packageId={publishedId}
-                files={project.files}
-                origin={project.origin}
-                onClose={() => setInteractOpen(false)}
-                onUpgraded={(id) => setPublishedId(id)}
-              />
-            </aside>
-          </>
+          <button type="button" aria-label="Hide interact" className="fade-in absolute inset-0 z-30 bg-black/40 md:hidden" onClick={() => setInteractOpen(false)} />
         )}
+        {!interactOpen && (
+          <button
+            type="button"
+            onClick={() => { setInteractOpen(true); setGuideOpen(false); }}
+            aria-label="Open interact panel"
+            title="Slide open the Interact panel"
+            className="interact-pull absolute right-0 top-1/2 z-30 hidden -translate-y-1/2 flex-col items-center gap-2 rounded-l-xl border border-r-0 px-1.5 py-3 text-[11px] font-semibold uppercase tracking-wider transition-colors md:flex"
+            style={{ background: 'var(--color-surface)', borderColor: 'var(--color-hairline)', color: 'var(--color-accent-soft)', boxShadow: '-6px 0 18px rgb(0 0 0 / 0.18)' }}
+          >
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M8 2.2 L4 6 L8 9.8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            <span style={{ writingMode: 'vertical-rl' }}>Interact</span>
+          </button>
+        )}
+        <aside
+          aria-label="Interact"
+          aria-hidden={!interactOpen}
+          inert={!interactOpen}
+          data-open={interactOpen ? 'true' : 'false'}
+          data-resizing={interactResizing ? 'true' : 'false'}
+          className="interact-drawer absolute inset-y-0 right-0 z-40 flex max-w-full flex-col border-l md:inset-y-2 md:right-2 md:max-w-[calc(100%-1rem)] md:rounded-[18px] md:border"
+          style={{
+            width: wide ? (interactWide ? 'min(960px, calc(100% - 3rem))' : interactWidth) : 'min(26rem, 94vw)',
+            transform: interactOpen ? 'translateX(0)' : 'translateX(calc(100% + 1rem))',
+            background: 'var(--color-surface)',
+            borderColor: 'var(--color-hairline)',
+            backdropFilter: 'blur(24px) saturate(1.5)',
+            boxShadow: interactOpen ? '-18px 0 48px rgb(0 0 0 / 0.35)' : 'none',
+          }}
+        >
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize interact"
+            title="Drag to resize. Double-click to reset."
+            className="group absolute inset-y-0 -left-1.5 z-10 hidden w-3 cursor-ew-resize touch-none md:block"
+            onDoubleClick={() => { interactWidthRef.current = INTERACT_DEFAULT; setInteractWidth(INTERACT_DEFAULT); setInteractWide(false); }}
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              const node = event.currentTarget;
+              let last = event.clientX;
+              if (interactWide) {
+                const current = node.parentElement?.getBoundingClientRect().width ?? interactWidthRef.current;
+                interactWidthRef.current = current;
+                setInteractWidth(current);
+                setInteractWide(false);
+              }
+              setInteractResizing(true);
+              try { node.setPointerCapture(event.pointerId); } catch { /* synthetic pointer */ }
+              const move = (moveEvent: PointerEvent) => {
+                const delta = moveEvent.clientX - last;
+                last = moveEvent.clientX;
+                if (delta) resizeInteract(delta);
+              };
+              const up = () => {
+                setInteractResizing(false);
+                node.removeEventListener('pointermove', move);
+                node.removeEventListener('pointerup', up);
+                node.removeEventListener('pointercancel', up);
+              };
+              node.addEventListener('pointermove', move);
+              node.addEventListener('pointerup', up);
+              node.addEventListener('pointercancel', up);
+            }}
+          >
+            <span className="pointer-events-none absolute left-1/2 top-1/2 h-10 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/40 opacity-60 transition-opacity group-hover:opacity-100" />
+          </div>
+          <InteractPanel
+            projectId={project.id}
+            network={network}
+            packageId={publishedId}
+            files={project.files}
+            origin={project.origin}
+            wide={wide && (interactWide || interactWidth >= 680)}
+            expanded={interactWide}
+            canExpand={wide}
+            onToggleExpand={() => setInteractWide((value) => !value)}
+            onClose={() => setInteractOpen(false)}
+            onUpgraded={(id) => setPublishedId(id)}
+          />
+        </aside>
       </div>
       {pendingDelete && (
         <div

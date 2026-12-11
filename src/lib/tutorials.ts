@@ -29,6 +29,7 @@ function manifest(name: string): string {
   return `[package]
 name = "${name}"
 version = "0.0.1"
+edition = "2024"
 
 [addresses]
 ${name} = "0x0"
@@ -51,9 +52,7 @@ const helloSource = `module hello_move::hello {
 `;
 
 const counterSource = `module shared_counter::counter {
-    use sui::object::{Self, UID};
     use sui::transfer::share_object;
-    use sui::tx_context::TxContext;
 
     public struct Counter has key {
         id: UID,
@@ -83,11 +82,9 @@ const counterSource = `module shared_counter::counter {
 }
 `;
 
-const coinSource = `module playground_coin::myc {
-    use std::option;
+const coinSource = `#[allow(deprecated_usage)]
+module playground_coin::myc {
     use sui::coin::{Self, TreasuryCap};
-    use sui::transfer;
-    use sui::tx_context::{Self, TxContext};
 
     public struct MYC has drop {}
 
@@ -102,7 +99,7 @@ const coinSource = `module playground_coin::myc {
             ctx,
         );
         transfer::public_freeze_object(metadata);
-        transfer::public_transfer(treasury, tx_context::sender(ctx));
+        transfer::public_transfer(treasury, ctx.sender());
     }
 
     public fun mint(
@@ -122,10 +119,6 @@ const coinSource = `module playground_coin::myc {
 `;
 
 const capSource = `module capability::vault {
-    use sui::object::{Self, UID};
-    use sui::transfer;
-    use sui::tx_context::{Self, TxContext};
-
     public struct AdminCap has key, store {
         id: UID,
     }
@@ -136,7 +129,7 @@ const capSource = `module capability::vault {
     }
 
     fun init(ctx: &mut TxContext) {
-        transfer::transfer(AdminCap { id: object::new(ctx) }, tx_context::sender(ctx));
+        transfer::transfer(AdminCap { id: object::new(ctx) }, ctx.sender());
         transfer::share_object(Vault { id: object::new(ctx), balance: 0 });
     }
 
@@ -151,6 +144,20 @@ const capSource = `module capability::vault {
 
     public fun balance(vault: &Vault): u64 {
         vault.balance
+    }
+
+    #[test]
+    fun deposit_then_withdraw() {
+        let mut ctx = tx_context::dummy();
+        let cap = AdminCap { id: object::new(&mut ctx) };
+        let mut vault = Vault { id: object::new(&mut ctx), balance: 0 };
+        deposit(&mut vault, 10);
+        withdraw(&cap, &mut vault, 4);
+        assert!(balance(&vault) == 6, 0);
+        let Vault { id, balance: _ } = vault;
+        id.delete();
+        let AdminCap { id } = cap;
+        id.delete();
     }
 }
 `;
