@@ -808,11 +808,11 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
           </div>
           {outputOpen && <Sash axis="y" label="Resize output" onMove={resizeOutput} onReset={resetOutput} />}
           <div className="flex flex-col shrink-0 border-t min-h-0" style={{ background: 'var(--color-surface)', borderColor: 'var(--color-hairline)', height: outputOpen ? outputHeight : undefined }}>
-            <div className="flex items-center gap-3 px-4 py-2 min-w-0">
+            <div className="flex h-9 items-center gap-3 px-4 min-w-0">
               <button
                 type="button"
                 onClick={() => setOutputOpen((open) => !open)}
-                className="flex min-w-0 items-center gap-2 text-[13px]"
+                className="flex h-full min-w-0 items-center gap-2 text-[13px]"
                 style={{ color: 'var(--color-ink-subtle)' }}
                 aria-expanded={outputOpen}
               >
@@ -827,7 +827,7 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
                 type="button"
                 title="Format the open Move file"
                 onClick={() => window.dispatchEvent(new CustomEvent('yeti-format-move', { detail: currentFile }))}
-                className="ml-auto h-9 rounded-full px-3 text-[13px]"
+                className="ml-auto inline-flex h-6 items-center rounded-full px-3 py-0.5 text-[13px]"
                 style={{ color: 'var(--color-ink-subtle)' }}
               >
                 Format
