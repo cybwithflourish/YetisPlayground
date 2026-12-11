@@ -19,4 +19,11 @@ describe('buildTree', () => {
     assert.equal(tree[0].file, false);
     assert.equal(tree[2].file, true);
   });
+
+  it('keeps an empty folder in the tree', () => {
+    const tree = buildTree(['Move.toml'], ['notes']);
+    assert.deepEqual(tree.map((node) => node.name), ['notes', 'Move.toml']);
+    assert.equal(tree[0].file, false);
+    assert.deepEqual(tree[0].children, []);
+  });
 });

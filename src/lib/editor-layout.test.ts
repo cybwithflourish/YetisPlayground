@@ -12,6 +12,7 @@ import {
   listPanes,
   openFile,
   placeTab,
+  renameLayoutPaths,
   restoreLayout,
   setSplitRatio,
   singlePane,
@@ -142,5 +143,11 @@ describe('editor layout', () => {
     const restored = restoreLayout({ kind: 'pane', id: 'saved', file: 'Move.toml' }, ['Move.toml', 'sources/a.move'], 'sources/a.move', 'saved');
     assert.deepEqual(listPanes(restored.layout)[0]?.tabs, ['Move.toml']);
     assert.equal(restored.file, 'Move.toml');
+  });
+
+  it('keeps a renamed file in the open tab', () => {
+    const open = openFile(singlePane('sources/hello.move', 'a'), 'a', 'Move.toml', 'center', 'a');
+    const renamed = renameLayoutPaths(open.layout, new Map([['sources/hello.move', 'sources/coin.move']]));
+    assert.deepEqual(listPanes(renamed)[0]?.tabs, ['sources/coin.move', 'Move.toml']);
   });
 });

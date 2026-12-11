@@ -26,6 +26,21 @@ export function listPanes(node: EditorNode): { id: string; file: string; tabs: s
   return [...listPanes(node.first), ...listPanes(node.second)];
 }
 
+/** Keep open tabs pointed at a file after it is renamed or moved. */
+export function renameLayoutPaths(node: EditorNode, renames: ReadonlyMap<string, string>): EditorNode {
+  if (renames.size === 0) return node;
+  if (node.kind === 'pane') {
+    const tabs = node.tabs.map((tab) => renames.get(tab) ?? tab);
+    const active = renames.get(node.active) ?? node.active;
+    if (active === node.active && tabs.every((tab, index) => tab === node.tabs[index])) return node;
+    return { ...node, tabs, active };
+  }
+  const first = renameLayoutPaths(node.first, renames);
+  const second = renameLayoutPaths(node.second, renames);
+  if (first === node.first && second === node.second) return node;
+  return { ...node, first, second };
+}
+
 export function paneFile(node: EditorNode, paneId: string): string {
   return findPane(node, paneId)?.active ?? listPanes(node)[0]?.file ?? '';
 }

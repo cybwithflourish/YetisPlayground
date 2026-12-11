@@ -14,10 +14,14 @@ import TopBar from '@/components/TopBar';
 import { useSessionSigner } from '@/components/SessionSigner';
 import { useActiveNetwork } from '@/components/useActiveNetwork';
 import { compilePackage } from '@/lib/compiler';
-import { activateTab, closeTab, moveTab, openFile, paneFile, placeTab, restoreLayout, setSplitRatio, singlePane, type EditorNode } from '@/lib/editor-layout';
+import { activateTab, closeTab, moveTab, openFile, paneFile, placeTab, renameLayoutPaths, restoreLayout, setSplitRatio, singlePane, type EditorNode } from '@/lib/editor-layout';
 import { diagnosticLocation, parseMoveDiagnostics, type MoveDiagnostic } from '@/lib/move-diagnostics';
 import { buildPublishTransaction, explorerObjectUrl, explorerTxUrl, readDeployOutcome } from '@/lib/deploy';
 import { shortAddress } from '@/lib/packages';
+import { addFolder, cleanFilePath, deleteFolder, duplicatePath, movedPath, renameTree } from '@/lib/project-files';
+import { savePackageToDisk } from '@/lib/save-package';
+
+const SKIP_FILE_DELETE = 'yeti-playground-skip-file-delete';
 import { getProject, loadProjects, mergeProject, saveProjects } from '@/lib/storage';
 import type { CompileResult, Project } from '@/lib/types';
 
@@ -65,6 +69,9 @@ export default function Playground({ projectId }: { projectId: string }) {
   const [outputOpen, setOutputOpen] = useState(true);
   const [filesWidth, setFilesWidth] = useState(FILES_DEFAULT);
   const [outputHeight, setOutputHeight] = useState(OUTPUT_DEFAULT);
+  const [pendingDelete, setPendingDelete] = useState<{ path: string; folder: boolean } | null>(null);
+  const [skipDeletePrompt, setSkipDeletePrompt] = useState(false);
+  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const columnRef = useRef<HTMLDivElement>(null);
   const filesWidthRef = useRef(FILES_DEFAULT);
@@ -91,6 +98,16 @@ export default function Playground({ projectId }: { projectId: string }) {
   useEffect(() => {
     setMainnetArmed(false);
   }, [network]);
+
+  useEffect(() => {
+    if (!pendingDelete) return;
+    cancelDeleteRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPendingDelete(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pendingDelete]);
 
   useEffect(() => {
     const saved = readPanels();
@@ -181,6 +198,119 @@ export default function Playground({ projectId }: { projectId: string }) {
     if (window.matchMedia('(max-width: 767px)').matches) setFilesOpen(false);
     const opened = openFile(layoutRef.current, activePaneRef.current, path, 'center', crypto.randomUUID());
     commitLayout(opened.layout, opened.activeId);
+  };
+
+  const addFile = (raw: string) => {
+    const path = cleanFilePath(raw);
+    if (!path) return 'Use a file name like sources/coin.move.';
+    const current = projectRef.current;
+    if (!current) return;
+    if (current.files[path] !== undefined) return 'That file is already in the project.';
+    remember({
+      ...current,
+      files: { ...current.files, [path]: '' },
+      lastEdited: Date.now(),
+    });
+    selectFile(path);
+  };
+
+  const createFolder = (raw: string) => {
+    const current = projectRef.current;
+    if (!current) return;
+    const result = addFolder(current.folders ?? [], current.files, raw);
+    if (typeof result === 'string') return result;
+    remember({ ...current, folders: result.folders, lastEdited: Date.now() });
+  };
+
+  const renameEntry = (from: string, raw: string) => {
+    const current = projectRef.current;
+    if (!current) return;
+    const result = renameTree(current.files, current.folders ?? [], from, raw);
+    if (typeof result === 'string') return result;
+    if (result.renames.size) {
+      layoutRef.current = renameLayoutPaths(layoutRef.current, result.renames);
+      setLayout(layoutRef.current);
+      setCurrentFile(paneFile(layoutRef.current, activePaneRef.current));
+      setBuilt(null);
+    }
+    remember({ ...current, files: result.files, folders: result.folders, lastEdited: Date.now() });
+  };
+
+  const duplicateFile = (path: string) => {
+    const current = projectRef.current;
+    if (!current) return;
+    const next = duplicatePath(current.files, path);
+    if (!next) return;
+    remember({
+      ...current,
+      files: { ...current.files, [next]: current.files[path] },
+      lastEdited: Date.now(),
+    });
+    selectFile(next);
+  };
+
+  const moveEntry = (from: string, folder: string) => {
+    const next = movedPath(from, folder);
+    if (next === from) return;
+    const error = renameEntry(from, next);
+    if (error) setOutput(error);
+  };
+
+  const savePackage = async () => {
+    const current = projectRef.current;
+    if (!current) return;
+    try {
+      setOutput(await savePackageToDisk(current.name, current.files, current.folders ?? []));
+    } catch (error) {
+      setOutput(error instanceof Error ? error.message : 'The package could not be saved.');
+    }
+  };
+
+  const removeFile = (path: string) => {
+    const current = projectRef.current;
+    if (!current || current.files[path] === undefined) return;
+    const files = { ...current.files };
+    delete files[path];
+    const restored = restoreLayout(layoutRef.current, Object.keys(files), currentFile, activePaneRef.current);
+    layoutRef.current = restored.layout;
+    activePaneRef.current = restored.activeId;
+    setLayout(restored.layout);
+    setActivePane(restored.activeId);
+    setCurrentFile(restored.file);
+    setBuilt(null);
+    remember({ ...current, files, lastEdited: Date.now() });
+  };
+
+  const removeFolder = (path: string) => {
+    const current = projectRef.current;
+    if (!current) return;
+    const result = deleteFolder(current.files, current.folders ?? [], path);
+    const restored = restoreLayout(layoutRef.current, Object.keys(result.files), currentFile, activePaneRef.current);
+    layoutRef.current = restored.layout;
+    activePaneRef.current = restored.activeId;
+    setLayout(restored.layout);
+    setActivePane(restored.activeId);
+    setCurrentFile(restored.file);
+    setBuilt(null);
+    remember({ ...current, files: result.files, folders: result.folders, lastEdited: Date.now() });
+  };
+
+  const requestDelete = (path: string, folder = false) => {
+    if (window.localStorage.getItem(SKIP_FILE_DELETE) === '1') {
+      if (folder) removeFolder(path);
+      else removeFile(path);
+      return;
+    }
+    setSkipDeletePrompt(false);
+    setPendingDelete({ path, folder });
+  };
+
+  const confirmDelete = () => {
+    if (!pendingDelete) return;
+    if (skipDeletePrompt) window.localStorage.setItem(SKIP_FILE_DELETE, '1');
+    if (pendingDelete.folder) removeFolder(pendingDelete.path);
+    else removeFile(pendingDelete.path);
+    setPendingDelete(null);
   };
 
   const updateFile = (path: string, content: string | undefined) => {
@@ -333,8 +463,16 @@ export default function Playground({ projectId }: { projectId: string }) {
           {filesOpen ? (
             <FileTree
               files={Object.keys(project.files)}
+              folders={project.folders}
               current={currentFile}
               onSelect={selectFile}
+              onCreate={addFile}
+              onCreateFolder={createFolder}
+              onRename={renameEntry}
+              onDuplicate={duplicateFile}
+              onMove={moveEntry}
+              onDelete={requestDelete}
+              onDownload={() => { void savePackage(); }}
               onCollapse={() => setFilesOpen(false)}
               problems={problemFiles}
             />
@@ -439,6 +577,56 @@ export default function Playground({ projectId }: { projectId: string }) {
           </div>
         </div>
       </div>
+      {pendingDelete && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center px-4"
+          style={{ background: 'rgb(0 0 0 / 0.62)' }}
+          onClick={() => setPendingDelete(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-file-title"
+            className="w-full max-w-sm rounded-[20px] border p-5"
+            style={{ background: 'var(--color-canvas)', borderColor: 'var(--color-hairline)', boxShadow: '0 18px 48px rgb(0 0 0 / 0.45)' }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h2 id="delete-file-title" className="display text-[24px]">Delete {pendingDelete.path.split('/').pop()}?</h2>
+            <p className="mt-2 text-[14px] leading-relaxed" style={{ color: 'var(--color-ink)' }}>
+              {pendingDelete.folder
+                ? `This removes ${pendingDelete.path} and every file inside it from the saved project in this browser.`
+                : `This removes ${pendingDelete.path} from the saved project in this browser.`}
+            </p>
+            <label className="mt-4 flex items-center gap-2 text-[13px]" style={{ color: 'var(--color-ink-subtle)' }}>
+              <input
+                type="checkbox"
+                checked={skipDeletePrompt}
+                onChange={(event) => setSkipDeletePrompt(event.target.checked)}
+              />
+              Don&apos;t ask again
+            </label>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                ref={cancelDeleteRef}
+                type="button"
+                onClick={() => setPendingDelete(null)}
+                className="h-9 rounded-full px-3.5 text-[13px]"
+                style={{ background: 'var(--color-surface-2)', color: 'var(--color-ink-strong)' }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDelete}
+                className="h-9 rounded-full px-3.5 text-[13px] font-semibold"
+                style={{ background: 'var(--color-ink-strong)', color: 'var(--color-canvas)' }}
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -17,6 +17,8 @@ export interface Project {
   id: string;
   name: string;
   files: FileMap;
+  /** Empty folders. Folders that contain a file do not need an entry. */
+  folders?: string[];
   lastEdited: number;
   /** File open in the focused editor. Restored after a refresh. */
   activeFile?: string;
