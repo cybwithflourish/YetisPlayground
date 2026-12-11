@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { DAY_MS, PENDING_MS, claimDecision, formatMist, formatWait, parseFaucetAmount } from './faucet';
+import { DAY_MS, MIN_FAUCET_RESERVE_MIST, PENDING_MS, claimDecision, faucetReserveOk, formatMist, formatWait, parseFaucetAmount } from './faucet';
 
 describe('claimDecision', () => {
   const now = 1_700_000_000_000;
@@ -36,5 +36,10 @@ describe('faucet formatting', () => {
   it('rejects a zero drip amount', () => {
     assert.equal(parseFaucetAmount(undefined), BigInt('1000000000'));
     assert.throws(() => parseFaucetAmount('0'), /positive integer/);
+  });
+
+  it('requires the faucet wallet to hold at least 3 SUI', () => {
+    assert.equal(faucetReserveOk(MIN_FAUCET_RESERVE_MIST), true);
+    assert.equal(faucetReserveOk(MIN_FAUCET_RESERVE_MIST - BigInt(1)), false);
   });
 });

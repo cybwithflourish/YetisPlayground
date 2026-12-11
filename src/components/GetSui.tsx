@@ -12,6 +12,8 @@ import { useActiveNetwork } from './useActiveNetwork';
 
 interface FaucetStatus {
   enabled: boolean;
+  funded: boolean;
+  balanceMist: string | null;
   amountMist: string | null;
   nextAt: number | null;
   inflight: boolean;
@@ -33,12 +35,17 @@ export default function GetSui({ dismissed = false, onOpen }: { dismissed?: bool
   const [message, setMessage] = useState('');
   const [digest, setDigest] = useState<string | null>(null);
   const [balance, setBalance] = useState<string | null>(null);
+  const [statusError, setStatusError] = useState(false);
 
   const refresh = useCallback(async () => {
     const query = recipient ? `?address=${encodeURIComponent(recipient)}` : '';
     const response = await fetch(`/api/faucet${query}`);
-    if (!response.ok) return;
+    if (!response.ok) {
+      setStatusError(true);
+      return;
+    }
     const body = await response.json() as FaucetStatus;
+    setStatusError(false);
     setStatus(body);
   }, [recipient]);
 
@@ -133,7 +140,7 @@ export default function GetSui({ dismissed = false, onOpen }: { dismissed?: bool
                   ? `Testnet coins go to ${shortAddress(recipient)}.`
                   : 'Connect a wallet or import a key. The drip goes to that address.'}
               </p>
-              {status?.enabled && (
+              {status?.enabled && status.funded && (
                 <button
                   type="button"
                   onClick={() => { void request(); }}
@@ -144,10 +151,20 @@ export default function GetSui({ dismissed = false, onOpen }: { dismissed?: bool
                   {requesting ? 'Requesting…' : waiting && status.nextAt ? `Again in ${formatWait(status.nextAt - now)}` : `Request ${amountLabel}`}
                 </button>
               )}
+              {status?.enabled && !status.funded && (
+                <p className="mt-3 text-[#A3A39C]">
+                  {status.balanceMist
+                    ? `The faucet wallet has ${formatMist(status.balanceMist)} SUI. It needs at least 3 before anyone can request.`
+                    : 'The faucet key on the server could not be read.'}
+                </p>
+              )}
               {status && !status.enabled && (
                 <p className="mt-3 text-[#A3A39C]">
                   The in-app drip is off until a testnet faucet key is set on the server.
                 </p>
+              )}
+              {!status && statusError && (
+                <p className="mt-3 text-[#A3A39C]">The faucet status could not be loaded.</p>
               )}
               {message && <p className="mt-2" style={{ color: digest ? '#F4F4F2' : '#F0A0A0' }}>{message}</p>}
               {digest && (

@@ -4,6 +4,12 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 export const PENDING_MS = 2 * 60 * 1000;
 const MIST_PER_SUI = BigInt('1000000000');
 export const DEFAULT_FAUCET_MIST = MIST_PER_SUI;
+/** The paying wallet must hold at least this much before a drip is offered. */
+export const MIN_FAUCET_RESERVE_MIST = BigInt(3) * MIST_PER_SUI;
+
+export function faucetReserveOk(balance: bigint): boolean {
+  return balance >= MIN_FAUCET_RESERVE_MIST;
+}
 
 export interface FaucetClaim {
   address: string;

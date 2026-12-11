@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { FaucetClaim } from './faucet';
 
 export type FaucetTable = Record<string, FaucetClaim>;
 
-const filePath = path.join(process.cwd(), '.data', 'faucet-claims.json');
 let chain: Promise<unknown> = Promise.resolve();
+
+function storePath(): string {
+  if (process.env.VERCEL) return path.join(tmpdir(), 'yeti-faucet-claims.json');
+  return path.join(process.cwd(), '.data', 'faucet-claims.json');
+}
 
 function readTable(): FaucetTable {
   try {
-    const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as FaucetTable;
+    const parsed = JSON.parse(readFileSync(storePath(), 'utf8')) as FaucetTable;
     return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
     return {};
@@ -19,8 +24,17 @@ function readTable(): FaucetTable {
 }
 
 function writeTable(table: FaucetTable) {
-  mkdirSync(path.dirname(filePath), { recursive: true });
-  writeFileSync(filePath, JSON.stringify(table));
+  const target = storePath();
+  const fallback = path.join(tmpdir(), 'yeti-faucet-claims.json');
+  for (const file of target === fallback ? [target] : [target, fallback]) {
+    try {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify(table));
+      return;
+    } catch {
+      if (file === fallback) throw new Error('The faucet claim list could not be saved.');
+    }
+  }
 }
 
 export function updateClaims<T>(mutate: (table: FaucetTable, commit: () => void) => Promise<T>): Promise<T> {

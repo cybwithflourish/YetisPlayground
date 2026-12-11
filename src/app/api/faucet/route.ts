@@ -4,7 +4,7 @@ import { SuiGrpcClient } from '@mysten/sui/grpc';
 import { Transaction } from '@mysten/sui/transactions';
 import { isValidSuiAddress, normalizeSuiAddress } from '@mysten/sui/utils';
 import { readDeployOutcome } from '@/lib/deploy';
-import { claimDecision, parseFaucetAmount } from '@/lib/faucet';
+import { claimDecision, faucetReserveOk, parseFaucetAmount } from '@/lib/faucet';
 import { updateClaims } from '@/lib/faucet-store';
 import { keypairFromSecret } from '@/lib/signer';
 
@@ -24,14 +24,21 @@ function recipientFrom(value: unknown): string | null {
 export async function GET(request: Request) {
   const address = new URL(request.url).searchParams.get('address');
   const enabled = faucetEnabled();
+  const reserve = enabled ? await reserveStatus() : { funded: false, balanceMist: null as string | null };
   if (!address) {
-    return Response.json({ enabled, amountMist: enabled ? amountText() : null });
+    return Response.json({ enabled, ...reserve, amountMist: enabled ? amountText() : null });
   }
   const recipient = recipientFrom(address);
   if (!recipient) return Response.json({ error: 'That is not a Sui address.' }, { status: 400 });
-  const decision = await updateClaims(async (table) => claimDecision(table[recipient], Date.now()));
+  let decision: ReturnType<typeof claimDecision> = { ok: true };
+  try {
+    decision = await updateClaims(async (table) => claimDecision(table[recipient], Date.now()));
+  } catch {
+    decision = { ok: true };
+  }
   return Response.json({
     enabled,
+    ...reserve,
     amountMist: enabled ? amountText() : null,
     nextAt: decision.ok ? null : decision.nextAt,
     inflight: decision.ok ? false : Boolean(decision.inflight),
@@ -59,6 +66,11 @@ export async function POST(request: Request) {
     keypair = keypairFromSecret(process.env.FAUCET_PRIVATE_KEY ?? '');
   } catch {
     return Response.json({ error: 'The faucet is not ready.' }, { status: 500 });
+  }
+
+  const reserve = await reserveStatus();
+  if (!reserve.funded) {
+    return Response.json({ error: 'The faucet wallet needs at least 3 SUI before it can send a drip.' }, { status: 503 });
   }
 
   try {
@@ -98,6 +110,19 @@ export async function POST(request: Request) {
     return Response.json(payload, { status });
   } catch {
     return Response.json({ error: 'The drip could not be sent.' }, { status: 502 });
+  }
+}
+
+async function reserveStatus(): Promise<{ funded: boolean; balanceMist: string | null }> {
+  try {
+    const keypair = keypairFromSecret(process.env.FAUCET_PRIVATE_KEY ?? '');
+    const client = new SuiGrpcClient({ network: 'testnet', baseUrl: TESTNET_URL });
+    const response = await client.getBalance({ owner: keypair.toSuiAddress() });
+    const raw = response.balance?.addressBalance || response.balance?.balance || '0';
+    const balance = BigInt(raw);
+    return { funded: faucetReserveOk(balance), balanceMist: balance.toString() };
+  } catch {
+    return { funded: false, balanceMist: null };
   }
 }
 
