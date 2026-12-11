@@ -99,6 +99,17 @@ export default function MoveEditor({ path, value, onChange, diagnostics, reveal 
   }, [api, diagnostics, path]);
 
   useEffect(() => {
+    if (!api) return;
+    const format = (event: Event) => {
+      const file = (event as CustomEvent<string>).detail;
+      if (file !== path || !path.endsWith('.move')) return;
+      void api.editor.getAction('editor.action.formatDocument')?.run();
+    };
+    window.addEventListener('yeti-format-move', format);
+    return () => window.removeEventListener('yeti-format-move', format);
+  }, [api, path]);
+
+  useEffect(() => {
     if (!api || !reveal || reveal.file !== path) return;
     api.editor.revealLineInCenter(reveal.line);
     api.editor.setPosition({ lineNumber: reveal.line, column: reveal.column });

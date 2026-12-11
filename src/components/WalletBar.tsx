@@ -2,9 +2,11 @@
 
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useCurrentAccount, useDAppKit, useWalletConnection } from '@mysten/dapp-kit-react';
 import { ConnectButton } from '@mysten/dapp-kit-react/ui';
+import { BALANCE_REFRESH } from '@/lib/balance-refresh';
+import { formatMist } from '@/lib/faucet';
 import { shortAddress } from '@/lib/packages';
 import type { NetworkName } from '@/lib/types';
 import GetSui from './GetSui';
@@ -20,22 +22,35 @@ export default function WalletBar({ prominent = false }: { prominent?: boolean }
   const [open, setOpen] = useState(false);
   const [networkOpen, setNetworkOpen] = useState(false);
   const [secret, setSecret] = useState('');
+  const [revealed, setRevealed] = useState(false);
+  const [copied, setCopied] = useState('');
 
   const walletName = connection.wallet?.name ?? 'Wallet';
   const method = session.address
-    ? { label: 'Imported key', address: session.address }
+    ? { label: session.kind === 'burner' ? 'Burner' : 'Imported key', address: session.address }
     : account
       ? { label: walletName, address: account.address }
       : null;
+  const balance = useLiveBalance(method?.address ?? null, network);
+
+  const copy = async (value: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(label);
+    } catch {
+      setCopied('');
+    }
+  };
 
   const importSecret = () => {
     if (!session.importKey(secret)) return;
     setSecret('');
+    setRevealed(false);
   };
 
   return (
-    <div className="flex items-center gap-2 flex-wrap justify-end">
-      <div className="relative">
+    <div className="flex w-full flex-col gap-2 md:w-auto md:flex-row md:items-center md:justify-end">
+      <div className="relative w-full md:w-auto">
         <button
           type="button"
           aria-label="Network"
@@ -44,7 +59,7 @@ export default function WalletBar({ prominent = false }: { prominent?: boolean }
             setOpen(false);
             setNetworkOpen((value) => !value);
           }}
-          className="h-9 pl-3.5 pr-3 rounded-full text-[13px] bg-white/10 text-white inline-flex items-center gap-1.5"
+          className="inline-flex h-11 w-full items-center justify-between gap-1.5 rounded-full bg-white/10 px-3.5 text-[13px] text-white md:h-9 md:w-auto md:justify-start"
         >
           {network === 'mainnet' ? 'Mainnet' : 'Testnet'}
           <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style={{ transform: networkOpen ? 'rotate(180deg)' : undefined }}>
@@ -52,10 +67,8 @@ export default function WalletBar({ prominent = false }: { prominent?: boolean }
           </svg>
         </button>
         {networkOpen && (
-          <div
-            className="menu-panel absolute left-0 top-12 z-40 w-44 rounded-2xl p-2 text-[13px]"
-          >
-            <p className="px-2 pt-1 pb-2 text-[11px] font-medium uppercase tracking-[0.14em] text-[#A3A39C]">Network</p>
+          <div className="menu-panel static z-40 mt-2 w-full rounded-2xl p-2 text-[13px] md:absolute md:left-0 md:top-12 md:mt-0 md:w-44">
+            <p className="px-2 pb-2 pt-1 text-[11px] font-medium uppercase tracking-[0.14em] text-[#A3A39C]">Network</p>
             {(['testnet', 'mainnet'] as NetworkName[]).map((name) => (
               <button
                 key={name}
@@ -64,7 +77,7 @@ export default function WalletBar({ prominent = false }: { prominent?: boolean }
                   dAppKit.switchNetwork(name);
                   setNetworkOpen(false);
                 }}
-                className="flex w-full items-center justify-between rounded-xl px-2 py-2 text-left hover:bg-white/10"
+                className="flex min-h-11 w-full items-center justify-between rounded-xl px-2 py-2 text-left hover:bg-white/10 md:min-h-0"
               >
                 {name === 'mainnet' ? 'Mainnet' : 'Testnet'}
                 {network === name ? <span className="h-1.5 w-1.5 rounded-full" style={{ background: 'var(--color-accent-soft)' }} /> : <span className="h-1.5 w-1.5" />}
@@ -79,41 +92,88 @@ export default function WalletBar({ prominent = false }: { prominent?: boolean }
         onOpen={() => { setNetworkOpen(false); setOpen(false); }}
       />
 
-      <div className="relative">
-        <button
-          type="button"
-          onClick={() => {
-            setNetworkOpen(false);
-            setOpen((value) => !value);
-          }}
-          className={`h-9 max-w-[11rem] truncate overflow-hidden px-3.5 rounded-full text-[13px] font-semibold sm:max-w-[16rem] ${prominent ? '' : 'bg-white/10 text-white'}`}
-          style={prominent ? { background: 'var(--color-accent)', color: 'var(--color-accent-ink)' } : undefined}
-        >
-          {method ? `${method.label} ${shortAddress(method.address)}` : 'Connect'}
-        </button>
-        {open && (
-          <div
-            className="menu-panel absolute right-0 top-12 z-40 w-[min(20rem,calc(100vw-1.5rem))] rounded-2xl p-4 text-[13px] leading-relaxed"
+      <div className="relative w-full md:w-auto">
+        {method ? (
+          <div className={`flex h-11 overflow-hidden rounded-full text-[13px] md:h-9 ${prominent ? '' : 'bg-white/10 text-white'}`} style={prominent ? { background: 'var(--color-accent)', color: 'var(--color-accent-ink)' } : undefined}>
+            <button
+              type="button"
+              title="Copy address"
+              onClick={() => { void copy(method.address, 'address'); }}
+              className="flex min-w-0 flex-1 items-center gap-1.5 px-3.5 text-left"
+            >
+              <span className="truncate">{shortAddress(method.address)}</span>
+              <span className="shrink-0 opacity-80">{balance ?? '…'}{balance ? ' SUI' : ''}</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Account menu"
+              aria-expanded={open}
+              title="Open account menu"
+              onClick={() => {
+                setNetworkOpen(false);
+                setOpen((value) => !value);
+              }}
+              className="inline-flex w-11 items-center justify-center border-l border-white/15 md:w-8"
+            >
+              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style={{ transform: open ? 'rotate(180deg)' : undefined }}>
+                <path d="M2.5 4.5 L6 8 L9.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setNetworkOpen(false);
+              setOpen((value) => !value);
+            }}
+            className={`h-11 w-full rounded-full px-3.5 text-[13px] font-semibold md:h-9 md:w-auto ${prominent ? '' : 'bg-white/10 text-white'}`}
+            style={prominent ? { background: 'var(--color-accent)', color: 'var(--color-accent-ink)' } : undefined}
           >
+            Connect
+          </button>
+        )}
+        {open && (
+          <div className="menu-panel static z-40 mt-2 w-full rounded-2xl p-4 text-[13px] leading-relaxed md:absolute md:right-0 md:top-12 md:mt-0 md:w-[min(20rem,calc(100vw-1.5rem))]">
             <p className="mb-2 text-[11px] font-medium uppercase tracking-[0.14em] text-[#A3A39C]">Account</p>
             {session.address ? (
               <>
-                <p>Signed in with an imported key. Deploy and the faucet use {shortAddress(session.address)}. It stays in this browser until you disconnect, and it is not sent to a server.</p>
-                <button
-                  type="button"
-                  onClick={() => { session.clear(); setOpen(false); }}
-                  className="mt-3 h-9 px-3 rounded-full text-[13px] bg-white/10"
-                >
-                  Disconnect
-                </button>
+                <p>
+                  {session.kind === 'burner'
+                    ? `Signed in with a burner wallet. Deploy and the faucet use ${shortAddress(session.address)}. The key stays in this browser.`
+                    : `Signed in with an imported key. Deploy and the faucet use ${shortAddress(session.address)}. It stays in this browser until you disconnect, and it is not sent to a server.`}
+                </p>
+                <p className="mt-2">{balance === null ? 'Balance is loading.' : `Balance ${balance} SUI`}</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button type="button" onClick={() => { void copy(session.address ?? '', 'address'); }} className="h-11 rounded-full bg-white/10 px-3 md:h-9">
+                    {copied === 'address' ? 'Copied' : 'Copy address'}
+                  </button>
+                  <button type="button" onClick={() => { session.clear(); setOpen(false); setRevealed(false); }} className="h-11 rounded-full bg-white/10 px-3 md:h-9">
+                    Disconnect
+                  </button>
+                </div>
+                {session.kind === 'burner' && session.secret && (
+                  <div className="mt-3 border-t pt-3" style={{ borderColor: 'var(--color-panel-line)' }}>
+                    <button type="button" onClick={() => setRevealed((value) => !value)} className="h-11 rounded-full bg-white/10 px-3 md:h-9">
+                      {revealed ? 'Hide key' : 'Reveal key'}
+                    </button>
+                    {revealed && (
+                      <>
+                        <p className="mt-2 break-all" style={{ fontFamily: 'var(--font-mono)' }}>{session.secret}</p>
+                        <button type="button" onClick={() => { void copy(session.secret ?? '', 'key'); }} className="mt-2 h-11 rounded-full bg-white/10 px-3 md:h-9">
+                          {copied === 'key' ? 'Copied' : 'Copy key'}
+                        </button>
+                      </>
+                    )}
+                    <a className="mt-3 inline-block underline" href={`https://faucet.sui.io/?address=${session.address}`} target="_blank" rel="noreferrer">
+                      Request testnet SUI
+                    </a>
+                  </div>
+                )}
                 {account ? (
                   <div className="mt-3 border-t pt-3" style={{ borderColor: 'var(--color-panel-line)' }}>
-                    <p>{walletName} is also connected. The imported key is the one that signs.</p>
-                    <button
-                      type="button"
-                      onClick={() => { void dAppKit.disconnectWallet(); }}
-                      className="mt-3 h-9 px-3 rounded-full text-[13px] bg-white/10"
-                    >
+                    <p>{walletName} is also connected. The {session.kind === 'burner' ? 'burner' : 'imported key'} is the one that signs.</p>
+                    <button type="button" onClick={() => { void dAppKit.disconnectWallet(); }} className="mt-3 h-11 rounded-full bg-white/10 px-3 text-[13px] md:h-9">
                       Disconnect {walletName}
                     </button>
                   </div>
@@ -127,19 +187,23 @@ export default function WalletBar({ prominent = false }: { prominent?: boolean }
             ) : account ? (
               <>
                 <p>Signed in with {walletName}. Deploy and the faucet use {shortAddress(account.address)}.</p>
-                <button
-                  type="button"
-                  onClick={() => { void dAppKit.disconnectWallet(); setOpen(false); }}
-                  className="mt-3 h-9 px-3 rounded-full text-[13px] bg-white/10"
-                >
-                  Disconnect
-                </button>
+                <p className="mt-2">{balance === null ? 'Balance is loading.' : `Balance ${balance} SUI`}</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button type="button" onClick={() => { void copy(account.address, 'address'); }} className="h-11 rounded-full bg-white/10 px-3 md:h-9">
+                    {copied === 'address' ? 'Copied' : 'Copy address'}
+                  </button>
+                  <button type="button" onClick={() => { void dAppKit.disconnectWallet(); setOpen(false); }} className="h-11 rounded-full bg-white/10 px-3 md:h-9">
+                    Disconnect
+                  </button>
+                </div>
+                <BurnerButton onCreate={() => { session.createBurner(); setOpen(false); }} />
                 <KeyForm secret={secret} setSecret={setSecret} onSubmit={importSecret} error={session.error} />
               </>
             ) : (
               <>
-                <p className="mb-2">Connect a Sui wallet, or import a key for this tab.</p>
+                <p className="mb-2">Connect a Sui wallet, create a burner for testnet, or import a key for this browser.</p>
                 <ConnectButton />
+                <BurnerButton onCreate={() => { session.createBurner(); setRevealed(false); }} />
                 <KeyForm secret={secret} setSecret={setSecret} onSubmit={importSecret} error={session.error} />
               </>
             )}
@@ -147,6 +211,44 @@ export default function WalletBar({ prominent = false }: { prominent?: boolean }
         )}
       </div>
     </div>
+  );
+}
+
+function useLiveBalance(owner: string | null, network: NetworkName) {
+  const dAppKit = useDAppKit();
+  const [text, setText] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    if (!owner) {
+      setText(null);
+      return;
+    }
+    try {
+      const response = await dAppKit.getClient(network).getBalance({ owner });
+      setText(formatMist(response.balance?.balance || '0'));
+    } catch {
+      setText(null);
+    }
+  }, [dAppKit, network, owner]);
+
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const refresh = () => { void load(); };
+    window.addEventListener(BALANCE_REFRESH, refresh);
+    return () => window.removeEventListener(BALANCE_REFRESH, refresh);
+  }, [load]);
+  return text;
+}
+
+function BurnerButton({ onCreate }: { onCreate: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onCreate}
+      className="mt-3 h-11 w-full rounded-full text-[13px] font-semibold md:h-9"
+      style={{ background: 'var(--color-accent)', color: 'var(--color-accent-ink)' }}
+    >
+      Create burner wallet
+    </button>
   );
 }
 
@@ -176,11 +278,11 @@ function KeyForm({
         placeholder="suiprivkey…, hex, or recovery phrase"
         value={secret}
         onChange={(event) => setSecret(event.target.value)}
-        className="h-10 rounded-xl px-3 bg-[#2A2926] text-[#F4F4F2]"
+        className="h-11 rounded-xl bg-[#2A2926] px-3 text-[#F4F4F2] md:h-10"
       />
       <button
         type="submit"
-        className="h-9 rounded-full text-[13px] font-semibold"
+        className="h-11 rounded-full text-[13px] font-semibold md:h-9"
         style={{ background: 'var(--color-accent)', color: 'var(--color-accent-ink)' }}
       >
         Use this key

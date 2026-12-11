@@ -16,8 +16,9 @@ import {
   stripSingleRoot,
   type PackageCandidate,
 } from '@/lib/packages';
-import { createProject, createProjectFromFiles, loadProjects, mergeProject, removeProject, saveProjects } from '@/lib/storage';
+import { createProject, createProjectFromFiles, duplicateProject, loadProjects, mergeProject, removeProject, saveProjects, withProjectName } from '@/lib/storage';
 import { templates } from '@/lib/templates';
+import { tutorials } from '@/lib/tutorials';
 import type { FileMap, Project } from '@/lib/types';
 import TopBar from '@/components/TopBar';
 
@@ -33,6 +34,8 @@ export default function HomeScreen() {
   const [error, setError] = useState('');
   const [picker, setPicker] = useState<Picker | null>(null);
   const [pendingRemove, setPendingRemove] = useState<Project | null>(null);
+  const [renaming, setRenaming] = useState<Project | null>(null);
+  const [nameDraft, setNameDraft] = useState('');
   const cancelRemoveRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -58,6 +61,36 @@ export default function HomeScreen() {
 
   const startTemplate = (key: keyof typeof templates) => {
     openProject(createProject(templates[key].name, key));
+  };
+
+  const startTutorial = (id: string) => {
+    const tutorial = tutorials.find((item) => item.id === id);
+    if (!tutorial) return;
+    const project = createProjectFromFiles(tutorial.title, tutorial.files, { kind: 'template' });
+    const next = mergeProject(loadProjects(), { ...project, lastEdited: Date.now() });
+    saveProjects(next);
+    setProjects(next);
+    router.push(`/p/${project.id}?tutorial=${tutorial.id}`);
+  };
+
+  const duplicate = (project: Project) => {
+    const copy = duplicateProject(project);
+    const next = mergeProject(loadProjects(), copy);
+    saveProjects(next);
+    setProjects(next);
+  };
+
+  const commitRename = () => {
+    if (!renaming) return;
+    const nextProject = withProjectName(renaming, nameDraft);
+    if (typeof nextProject === 'string') {
+      setError(nextProject);
+      return;
+    }
+    const next = mergeProject(loadProjects(), nextProject);
+    saveProjects(next);
+    setProjects(next);
+    setRenaming(null);
   };
 
   const choosePackage = async (dir: string) => {
@@ -227,6 +260,27 @@ export default function HomeScreen() {
           </section>
         </div>
 
+        <section className="mt-12">
+          <h2 className="display text-[28px]">Tutorials</h2>
+          <p className="mt-2 max-w-xl text-[14px]" style={{ color: 'var(--color-ink-subtle)' }}>
+            Short paths through a package. Each one opens in the editor with a step guide.
+          </p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            {tutorials.map((tutorial, index) => (
+              <button
+                key={tutorial.id}
+                type="button"
+                onClick={() => startTutorial(tutorial.id)}
+                className="glass rounded-[20px] p-5 text-left"
+              >
+                <p className="text-[12px] font-medium" style={{ color: 'var(--color-accent)' }}>{String(index + 1).padStart(2, '0')}</p>
+                <h3 className="display mt-2 text-[24px]">{tutorial.title}</h3>
+                <p className="mt-2 text-[14px] leading-relaxed" style={{ color: 'var(--color-ink-subtle)' }}>{tutorial.summary}</p>
+              </button>
+            ))}
+          </div>
+        </section>
+
         {error && <p className="mt-4 text-[14px]" style={{ color: 'var(--color-danger)' }}>{error}</p>}
 
         {packageChoices.length > 0 && (
@@ -256,7 +310,7 @@ export default function HomeScreen() {
           ) : (
             <ul className="mt-3">
               {projects.map((project) => (
-                <li key={project.id} className="flex items-stretch border-t" style={{ borderColor: 'var(--color-hairline)' }}>
+                <li key={project.id} className="flex flex-col border-t sm:flex-row sm:items-stretch" style={{ borderColor: 'var(--color-hairline)' }}>
                   <button
                     type="button"
                     onClick={() => openProject(project)}
@@ -267,20 +321,34 @@ export default function HomeScreen() {
                       {project.origin?.kind === 'github' ? project.origin.git : project.origin?.kind ?? 'local'} · {Object.keys(project.files).length} files
                     </span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setPendingRemove(project)}
-                    className="shrink-0 px-4 text-[13px] hover:bg-[var(--color-surface-2)]"
-                    style={{ color: 'var(--color-ink-subtle)' }}
-                  >
-                    Remove
-                  </button>
+                  <div className="flex gap-1 px-3 pb-3 sm:items-center sm:px-2 sm:pb-0">
+                    <button type="button" title="Rename project" onClick={() => { setRenaming(project); setNameDraft(project.name); }} className="h-11 rounded-full px-3 text-[13px] hover:bg-[var(--color-surface-2)] sm:h-9" style={{ color: 'var(--color-ink-subtle)' }}>Rename</button>
+                    <button type="button" title="Duplicate project" onClick={() => duplicate(project)} className="h-11 rounded-full px-3 text-[13px] hover:bg-[var(--color-surface-2)] sm:h-9" style={{ color: 'var(--color-ink-subtle)' }}>Duplicate</button>
+                    <button type="button" title="Remove project" onClick={() => setPendingRemove(project)} className="h-11 rounded-full px-3 text-[13px] hover:bg-[var(--color-surface-2)] sm:h-9" style={{ color: 'var(--color-ink-subtle)' }}>Remove</button>
+                  </div>
                 </li>
               ))}
             </ul>
           )}
         </section>
       </main>
+
+      {renaming && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center px-4" style={{ background: 'rgb(0 0 0 / 0.45)' }} onClick={() => setRenaming(null)}>
+          <form
+            className="glass w-full max-w-sm rounded-[20px] p-5"
+            onClick={(event) => event.stopPropagation()}
+            onSubmit={(event) => { event.preventDefault(); commitRename(); }}
+          >
+            <h2 className="display text-[24px]">Rename project</h2>
+            <input aria-label="Project name" value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} className="mt-4 h-11 w-full rounded-xl border px-3" style={{ background: 'var(--color-surface)', borderColor: 'var(--color-hairline)', color: 'var(--color-ink-strong)' }} />
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" onClick={() => setRenaming(null)} className="h-11 rounded-full px-3.5 text-[13px] md:h-9" style={{ background: 'var(--color-surface-2)' }}>Cancel</button>
+              <button type="submit" className="h-11 rounded-full px-3.5 text-[13px] font-semibold md:h-9" style={{ background: 'var(--color-ink-strong)', color: 'var(--color-canvas)' }}>Save</button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {pendingRemove && (
         <div

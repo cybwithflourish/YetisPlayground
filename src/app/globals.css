@@ -156,6 +156,19 @@ body {
   container-type: inline-size;
 }
 
+.spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 999px;
+  animation: yeti-spin 0.7s linear infinite;
+}
+
+@keyframes yeti-spin {
+  to { transform: rotate(360deg); }
+}
+
 .wordmark-full { display: none; }
 .wordmark-short { display: inline; }
 

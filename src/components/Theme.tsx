@@ -49,16 +49,16 @@ export function useTheme() {
 export function Wordmark() {
   return (
     <span className="font-semibold tracking-tight whitespace-nowrap">
-      <span className="wordmark-full">Yeti's Playground</span>
+      <span className="wordmark-full">Yeti&apos;s Playground</span>
       <span className="wordmark-short">yp.</span>
     </span>
   );
 }
 
-const OPTIONS: { id: ThemeChoice; label: string }[] = [
-  { id: 'system', label: 'System' },
-  { id: 'light', label: 'Light' },
-  { id: 'dark', label: 'Dark' },
+const OPTIONS: { id: ThemeChoice; label: string; title: string }[] = [
+  { id: 'system', label: 'Auto', title: 'Auto. Follow the system light or dark setting.' },
+  { id: 'light', label: 'Light', title: 'Light appearance.' },
+  { id: 'dark', label: 'Dark', title: 'Dark appearance.' },
 ];
 
 export function ThemeToggle() {
@@ -69,22 +69,24 @@ export function ThemeToggle() {
     <div className="relative">
       <button
         type="button"
-        aria-label="Appearance"
+        aria-label="Appearance: Light, Dark, or Auto"
+        title={choice === 'light' ? 'Light appearance' : choice === 'dark' ? 'Dark appearance' : 'Auto appearance'}
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="h-9 px-3 rounded-full text-[13px] bg-white/10 text-white"
+        className="h-11 w-full rounded-full bg-white/10 px-3 text-[13px] text-white md:h-9 md:w-auto"
       >
         {choice === 'light' ? 'Light' : choice === 'dark' ? 'Dark' : 'Auto'}
       </button>
       {open && (
-        <div className="menu-panel absolute right-0 top-12 z-50 w-40 rounded-2xl p-2 text-[13px]">
-          <p className="px-2 pt-1 pb-2 text-[11px] font-medium uppercase tracking-[0.14em] text-white/55">Appearance</p>
+        <div className="menu-panel static z-50 mt-2 w-full rounded-2xl p-2 text-[13px] md:absolute md:right-0 md:top-12 md:mt-0 md:w-40">
+          <p className="px-2 pt-1 pb-2 text-[11px] font-medium uppercase tracking-[0.14em] text-white/55">Light, Dark, or Auto</p>
           {OPTIONS.map((option) => (
             <button
               key={option.id}
               type="button"
+              title={option.title}
               onClick={() => { setTheme(option.id); setOpen(false); }}
-              className="flex w-full items-center justify-between rounded-xl px-2 py-2 text-left hover:bg-white/10"
+              className="flex min-h-11 w-full items-center justify-between rounded-xl px-2 py-2 text-left hover:bg-white/10 md:min-h-0"
             >
               {option.label}
               {choice === option.id ? <span className="h-1.5 w-1.5 rounded-full" style={{ background: 'var(--color-accent-soft)' }} /> : <span className="h-1.5 w-1.5" />}
