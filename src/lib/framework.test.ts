@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { ensureFramework, stripLockConflicts } from './framework';
+import { COMPATIBLE_FRAMEWORK_REV, ensureFramework, pinFrameworkRev, stripLockConflicts } from './framework';
 
 const suiIntents = `[package]
 name = "sui_intents"
@@ -65,5 +65,22 @@ describe('stripLockConflicts', () => {
     const cleaned = stripLockConflicts(conflictedLock);
     assert.match(cleaned, /subdir = "crates\/sui-framework\/packages\/sui-framework"/);
     assert.equal(cleaned.includes('crates\\sui'), false);
+  });
+});
+
+describe('pinFrameworkRev', () => {
+  it('pins framework/<network> to the builder compatible tag', () => {
+    const toml = `[dependencies]\nSui = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "framework/testnet" }\nOther = { git = "https://github.com/org/x.git", rev = "framework/testnet" }\n`;
+    const result = pinFrameworkRev({ 'Move.toml': toml }, 'testnet');
+    assert.match(result.files['Move.toml'], new RegExp(`rev = "${COMPATIBLE_FRAMEWORK_REV.testnet}"`));
+    assert.match(result.files['Move.toml'], /org\/x\.git", rev = "framework\/testnet"/);
+    assert.equal(result.notes.length, 1);
+  });
+
+  it('leaves explicit commit pins alone', () => {
+    const toml = `[dependencies]\nSui = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "22f9fc9781732d651e18384c9a8eb1dabddf73a6" }\n`;
+    const result = pinFrameworkRev({ 'Move.toml': toml }, 'mainnet');
+    assert.equal(result.files['Move.toml'], toml);
+    assert.deepEqual(result.notes, []);
   });
 });

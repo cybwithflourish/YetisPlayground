@@ -10,6 +10,34 @@ const FRAMEWORK_PACKAGES = [
 ] as const;
 
 /**
+ * The in-browser builder (@zktx.io/sui-move-builder 0.5.x) ships a Sui 1.7x compiler and VM.
+ * The moving `framework/<network>` branches now carry framework bytecode that this VM rejects
+ * (bytecode verification fails on build and every #[test] aborts with UNEXPECTED_VERIFIER_ERROR).
+ * Builds pin the framework to the newest release tag this builder verifies and runs. Published
+ * packages still link to the live 0x1/0x2 framework on chain, which is upgrade compatible.
+ */
+export const COMPATIBLE_FRAMEWORK_REV: Record<NetworkName, string> = {
+  testnet: 'testnet-v1.73.1',
+  mainnet: 'mainnet-v1.73.2',
+};
+
+/** Rewrites MystenLabs `framework/<network>` revs to the pinned tag the builder supports. */
+export function pinFrameworkRev(files: FileMap, network: NetworkName): { files: FileMap; notes: string[] } {
+  const toml = files['Move.toml'];
+  if (!toml) return { files, notes: [] };
+  const rev = COMPATIBLE_FRAMEWORK_REV[network];
+  const next = toml
+    .split('\n')
+    .map((line) => (line.includes('MystenLabs/sui') ? line.replace(/rev\s*=\s*["']framework\/(testnet|mainnet|devnet)["']/g, `rev = "${rev}"`) : line))
+    .join('\n');
+  if (next === toml) return { files, notes: [] };
+  return {
+    files: { ...files, 'Move.toml': next },
+    notes: [`Framework pinned to ${rev} (newest release the in-browser compiler supports)`],
+  };
+}
+
+/**
  * The sui CLI adds Sui and MoveStdlib even when Move.toml leaves [dependencies] empty
  * and records them only in Move.lock. This compiler links a library only when the
  * manifest names it, so those packages fail with "address 'sui' is not assigned".

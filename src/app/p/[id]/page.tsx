@@ -2,7 +2,14 @@
 
 import Playground from '@/components/Playground';
 
-export default async function ProjectPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ProjectPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ tutorial?: string }>;
+}) {
   const { id } = await params;
-  return <Playground projectId={id} />;
+  const { tutorial } = await searchParams;
+  return <Playground projectId={id} tutorialId={tutorial} />;
 }

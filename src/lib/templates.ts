@@ -7,6 +7,7 @@ export const templates = {
       "Move.toml": `[package]
 name = "hello_world"
 version = "0.0.1"
+edition = "2024"
 
 [addresses]
 hello_world = "0x0"
@@ -14,8 +15,6 @@ hello_world = "0x0"
 [dependencies]
 Sui = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "framework/testnet" }`,
       "sources/hello.move": `module hello_world::hello {
-    use sui::tx_context::TxContext;
-
     public fun say_hello(_ctx: &mut TxContext): vector<u8> {
         b"Hello from YetiPlayground!"
     }
@@ -28,6 +27,7 @@ Sui = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-fram
       "Move.toml": `[package]
 name = "hello_tested"
 version = "0.0.1"
+edition = "2024"
 
 [addresses]
 hello_tested = "0x0"

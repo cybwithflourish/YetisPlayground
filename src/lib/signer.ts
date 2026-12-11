@@ -24,6 +24,10 @@ function fromScheme(scheme: string, secretKey: Uint8Array): Keypair {
  * Accepts a `suiprivkey` bech32 key, a 32-byte hex seed, a legacy 64-byte hex secret,
  * or a 12/24-word recovery phrase. The phrase uses the standard Sui derivation path.
  */
+export function createBurnerKeypair(): Ed25519Keypair {
+  return new Ed25519Keypair();
+}
+
 export function keypairFromSecret(secret: string): Keypair {
   const trimmed = secret.trim();
   if (!trimmed) throw new Error('Enter a private key.');

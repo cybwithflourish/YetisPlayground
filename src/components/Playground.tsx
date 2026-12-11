@@ -5,31 +5,50 @@
 import { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useCurrentAccount, useDAppKit } from '@mysten/dapp-kit-react';
 import EditorGrid from '@/components/EditorGrid';
 import FileTree from '@/components/FileTree';
+import InteractPanel from '@/components/InteractPanel';
 import RepoAvatar from '@/components/RepoAvatar';
 import Sash from '@/components/Sash';
 import TopBar from '@/components/TopBar';
+import TutorialGuide from '@/components/TutorialGuide';
 import { useSessionSigner } from '@/components/SessionSigner';
 import { useActiveNetwork } from '@/components/useActiveNetwork';
+import { requestBalanceRefresh } from '@/lib/balance-refresh';
 import { compilePackage } from '@/lib/compiler';
-import { activateTab, closeTab, moveTab, openFile, paneFile, placeTab, renameLayoutPaths, restoreLayout, setSplitRatio, singlePane, type EditorNode } from '@/lib/editor-layout';
+import { activateTab, closeTab, moveTab, openFile, paneFile, placeTab, preferredSourceFile, renameLayoutPaths, restoreLayout, setSplitRatio, singlePane, type EditorNode } from '@/lib/editor-layout';
 import { diagnosticLocation, parseMoveDiagnostics, type MoveDiagnostic } from '@/lib/move-diagnostics';
 import { buildPublishTransaction, explorerObjectUrl, explorerTxUrl, readDeployOutcome } from '@/lib/deploy';
+import { readDeployments, rememberDeployment, saveDeployments } from '@/lib/deployments';
+import { readExecution } from '@/lib/interact';
+import { findMoveTests, localTestCommand } from '@/lib/move-tests';
+import { runMoveTests } from '@/lib/move-runner';
 import { shortAddress } from '@/lib/packages';
 import { addFolder, cleanFilePath, deleteFolder, duplicatePath, movedPath, renameTree } from '@/lib/project-files';
 import { savePackageToDisk } from '@/lib/save-package';
+import { encodeShare, sharePath } from '@/lib/share';
 
 const SKIP_FILE_DELETE = 'yeti-playground-skip-file-delete';
-import { getProject, loadProjects, mergeProject, saveProjects } from '@/lib/storage';
-import type { CompileResult, Project } from '@/lib/types';
+import { createProjectFromFiles, duplicateProject, getProject, loadProjects, mergeProject, saveProjects, withProjectName } from '@/lib/storage';
+import { tutorialById, type TutorialAction } from '@/lib/tutorials';
+import type { CompileResult, FileMap, Project } from '@/lib/types';
 
 const WalletBar = dynamic(() => import('@/components/WalletBar'), { ssr: false });
 
 const PANEL_KEY = 'yeti-playground-panels';
 const FILES_DEFAULT = 240;
 const OUTPUT_DEFAULT = 192;
+const GUIDE_KEY = 'yeti-playground-guide-w';
+const GUIDE_DEFAULT = 340;
+const INTERACT_DEFAULT = 420;
+
+const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
+
+function stripAnsi(text: string): string {
+  return text.replace(ANSI, '');
+}
 
 function readPanels() {
   if (typeof window === 'undefined') return { files: FILES_DEFAULT, output: OUTPUT_DEFAULT };
@@ -47,7 +66,8 @@ function readPanels() {
   }
 }
 
-export default function Playground({ projectId }: { projectId: string }) {
+export default function Playground({ projectId, tutorialId }: { projectId: string; tutorialId?: string }) {
+  const router = useRouter();
   const dAppKit = useDAppKit();
   const network = useActiveNetwork();
   const account = useCurrentAccount();
@@ -62,13 +82,26 @@ export default function Playground({ projectId }: { projectId: string }) {
   const [reveal, setReveal] = useState<{ file: string; line: number; column: number; id: number } | null>(null);
   const [links, setLinks] = useState<{ digest?: string; packageId?: string } | null>(null);
   const [building, setBuilding] = useState(false);
+  const [testing, setTesting] = useState(false);
   const [deploying, setDeploying] = useState(false);
   const [mainnetArmed, setMainnetArmed] = useState(false);
+  const [interactOpen, setInteractOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideStep, setGuideStep] = useState(0);
+  const [publishedId, setPublishedId] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
+  const [shareNote, setShareNote] = useState('');
   const [built, setBuilt] = useState<{ network: typeof network; result: CompileResult } | null>(null);
   const [filesOpen, setFilesOpen] = useState(true);
   const [outputOpen, setOutputOpen] = useState(true);
   const [filesWidth, setFilesWidth] = useState(FILES_DEFAULT);
   const [outputHeight, setOutputHeight] = useState(OUTPUT_DEFAULT);
+  const [interactWidth, setInteractWidth] = useState(INTERACT_DEFAULT);
+  const [interactWide, setInteractWide] = useState(false);
+  const [interactResizing, setInteractResizing] = useState(false);
+  const [guideWidth, setGuideWidth] = useState(GUIDE_DEFAULT);
+  const [guideMode, setGuideMode] = useState<'dock' | 'float' | 'sheet'>('dock');
   const [pendingDelete, setPendingDelete] = useState<{ path: string; folder: boolean } | null>(null);
   const [skipDeletePrompt, setSkipDeletePrompt] = useState(false);
   const cancelDeleteRef = useRef<HTMLButtonElement>(null);
@@ -76,6 +109,8 @@ export default function Playground({ projectId }: { projectId: string }) {
   const columnRef = useRef<HTMLDivElement>(null);
   const filesWidthRef = useRef(FILES_DEFAULT);
   const outputHeightRef = useRef(OUTPUT_DEFAULT);
+  const interactWidthRef = useRef(INTERACT_DEFAULT);
+  const guideWidthRef = useRef(GUIDE_DEFAULT);
   const layoutRef = useRef<EditorNode>(singlePane(''));
   const activePaneRef = useRef('pane-1');
   const projectRef = useRef<Project | null>(null);
@@ -98,6 +133,11 @@ export default function Playground({ projectId }: { projectId: string }) {
   useEffect(() => {
     setMainnetArmed(false);
   }, [network]);
+
+  useEffect(() => {
+    if (!tutorialId) return;
+    if (window.matchMedia('(min-width: 768px)').matches) setGuideOpen(true);
+  }, [tutorialId]);
 
   useEffect(() => {
     if (!pendingDelete) return;
@@ -157,6 +197,40 @@ export default function Playground({ projectId }: { projectId: string }) {
     outputHeightRef.current = OUTPUT_DEFAULT;
     setOutputHeight(OUTPUT_DEFAULT);
     savePanels(filesWidthRef.current, OUTPUT_DEFAULT);
+  };
+
+  useEffect(() => {
+    const dock = window.matchMedia('(min-width: 1100px)');
+    const phone = window.matchMedia('(max-width: 767px)');
+    const apply = () => setGuideMode(dock.matches ? 'dock' : phone.matches ? 'sheet' : 'float');
+    apply();
+    const saved = Number(localStorage.getItem(GUIDE_KEY));
+    if (Number.isFinite(saved) && saved >= 260 && saved <= 560) {
+      guideWidthRef.current = saved;
+      setGuideWidth(saved);
+    }
+    dock.addEventListener('change', apply);
+    phone.addEventListener('change', apply);
+    return () => {
+      dock.removeEventListener('change', apply);
+      phone.removeEventListener('change', apply);
+    };
+  }, []);
+
+  const resizeGuide = (delta: number) => {
+    const max = Math.min(560, (frameRef.current?.clientWidth ?? 1200) * 0.4);
+    const clamped = Math.min(max, Math.max(260, guideWidthRef.current + delta));
+    guideWidthRef.current = clamped;
+    setGuideWidth(clamped);
+    localStorage.setItem(GUIDE_KEY, String(clamped));
+  };
+
+  const resizeInteract = (delta: number) => {
+    const max = Math.max(360, (frameRef.current?.clientWidth ?? 1200) - 120);
+    const clamped = Math.min(max, Math.max(320, interactWidthRef.current - delta));
+    interactWidthRef.current = clamped;
+    setInteractWidth(clamped);
+    setInteractWide(false);
   };
 
   useEffect(() => {
@@ -380,10 +454,38 @@ export default function Playground({ projectId }: { projectId: string }) {
         setOutput(outcome.error);
         return;
       }
-      setLinks({ digest: outcome.digest, packageId: outcome.packageId });
+      let report = readExecution(result);
+      if (!report.upgradeCapId && outcome.digest) {
+        try {
+          const full = await dAppKit.getClient(network).getTransaction({
+            digest: outcome.digest,
+            include: { effects: true, events: true, objectTypes: true },
+          });
+          report = readExecution(full);
+        } catch {
+          report = { ...report, packageId: outcome.packageId, digest: outcome.digest };
+        }
+      }
+      const packageId = report.packageId ?? outcome.packageId;
+      if (packageId) {
+        setPublishedId(packageId);
+        setInteractOpen(true);
+        const records = rememberDeployment(readDeployments(localStorage), {
+          projectId: project.id,
+          network,
+          packageId,
+          upgradeCapId: report.upgradeCapId,
+          digest: outcome.digest,
+          at: Date.now(),
+        });
+        saveDeployments(localStorage, records);
+      }
+      requestBalanceRefresh();
+      setLinks({ digest: outcome.digest, packageId });
       setOutput([
         `Deployed to ${network}`,
-        outcome.packageId ? `Package ${outcome.packageId}` : 'Package id was not in the effects',
+        packageId ? `Package ${packageId}` : 'Package id was not in the effects',
+        report.upgradeCapId ? `UpgradeCap ${report.upgradeCapId}` : 'UpgradeCap was not in the effects',
         `Digest ${outcome.digest}`,
       ].join('\n'));
     } catch (err) {
@@ -391,6 +493,98 @@ export default function Playground({ projectId }: { projectId: string }) {
     } finally {
       setDeploying(false);
     }
+  };
+
+  const activeTutorial = tutorialId ?? '';
+
+  const handleTest = async () => {
+    if (!project) return;
+    const found = findMoveTests(project.files);
+    setOutputOpen(true);
+    if (found.length === 0) {
+      setOutput(`No #[test] functions in this project.\nAdd one, or run \`${localTestCommand()}\` locally.`);
+      return;
+    }
+    setTesting(true);
+    setOutput(`Running ${found.length} #[test] function${found.length === 1 ? '' : 's'}…`);
+    const raw = await runMoveTests(project.files, { network, origin: project.origin });
+    // The Move test runner colours its report with ANSI codes. The Output panel is plain text.
+    const result = 'error' in raw ? { ...raw, error: stripAnsi(raw.error) } : { ...raw, output: stripAnsi(raw.output) };
+    const listed = found.map((item) => `${item.module}::${item.name}`).join('\n');
+    if ('error' in result) {
+      setOutput([`Test runner: ${result.error}`, ...result.notes, listed, `Local command: ${localTestCommand()}`].filter(Boolean).join('\n'));
+    } else {
+      setOutput([
+        result.passed ? 'Tests passed' : 'Tests failed',
+        ...result.notes,
+        result.output,
+        `Local command: ${localTestCommand()}`,
+      ].filter(Boolean).join('\n'));
+    }
+    setTesting(false);
+  };
+
+  const shareProject = async () => {
+    const current = projectRef.current;
+    if (!current) return;
+    try {
+      const token = await encodeShare({ name: current.name, files: current.files, folders: current.folders });
+      await navigator.clipboard.writeText(`${window.location.origin}${sharePath(token)}`);
+      setShareNote('Link copied');
+    } catch (err) {
+      setShareNote(err instanceof Error ? err.message : 'Could not share this project.');
+    }
+  };
+
+  const commitName = () => {
+    const current = projectRef.current;
+    if (!current) return;
+    const next = withProjectName(current, nameDraft);
+    if (typeof next === 'string') {
+      setOutput(next);
+      return;
+    }
+    remember(next);
+    setRenaming(false);
+  };
+
+  const duplicate = () => {
+    const current = projectRef.current;
+    if (!current) return;
+    const copy = duplicateProject(current);
+    saveProjects(mergeProject(loadProjects(), copy));
+    router.push(`/p/${copy.id}${activeTutorial ? `?tutorial=${activeTutorial}` : ''}`);
+  };
+
+  const applyCheckpoint = (partial: FileMap, file?: string) => {
+    const current = projectRef.current;
+    if (!current) return;
+    setBuilt(null);
+    remember({ ...current, files: { ...current.files, ...partial }, lastEdited: Date.now() });
+    const open = file && partial[file] !== undefined ? file : preferredSourceFile(Object.keys(partial));
+    if (open) selectFile(open);
+  };
+
+  const runTutorialAction = (action: TutorialAction) => {
+    if (action === 'build') void handleBuild();
+    if (action === 'test') void handleTest();
+    if (action === 'deploy') void handleDeploy();
+    if (action === 'interact') {
+      setInteractOpen(true);
+      setGuideOpen(false);
+    }
+  };
+
+  const startTutorial = (id: string) => {
+    const tutorial = tutorialById(id);
+    if (!tutorial) return;
+    if (activeTutorial === id) {
+      setGuideOpen(true);
+      return;
+    }
+    const created = createProjectFromFiles(tutorial.title, tutorial.files, { kind: 'template' });
+    saveProjects(mergeProject(loadProjects(), created));
+    router.push(`/p/${created.id}?tutorial=${tutorial.id}`);
   };
 
   if (project === undefined) {
@@ -415,41 +609,88 @@ export default function Playground({ projectId }: { projectId: string }) {
 
   const problemFiles = new Set(diagnostics.filter((item) => item.severity === 'error' && item.file).map((item) => item.file as string));
   const errorCount = diagnostics.filter((item) => item.severity === 'error').length;
+  const signerReady = Boolean(session.address ?? account?.address);
+  const buildReady = Boolean(built?.result.modules && built.network === network);
+  const deployReady = signerReady && buildReady && !building && !deploying && !testing;
+  const deployReason = !signerReady
+    ? 'Connect a wallet, create a burner, or import a key to deploy.'
+    : !built
+      ? 'Build the package before deploying.'
+      : built.network !== network
+        ? `This build is for ${built.network}. Build again for ${network}.`
+        : deploying
+          ? 'Deploying…'
+          : mainnetArmed
+            ? 'Click again to publish on mainnet. This spends real SUI.'
+            : 'Publish this build.';
   const deployLabel = deploying ? 'Deploying…' : mainnetArmed ? 'Confirm mainnet deploy' : 'Deploy';
+  const busy = building || deploying || testing;
 
   return (
     <div className="flex h-dvh flex-col pb-3" style={{ background: 'transparent', color: 'var(--color-ink)' }}>
-      <TopBar leading={
-        <span className="flex min-w-0 max-w-[46vw] items-center gap-2 sm:max-w-[18rem]">
-          <span className="truncate text-[13px] text-white/70">{project.name}</span>
-          <RepoAvatar origin={project.origin} />
-        </span>
-      }>
-        <button
-          type="button"
-          className="h-9 px-3 rounded-full text-[13px] bg-white/10 text-white md:hidden"
-          onClick={() => setFilesOpen((open) => !open)}
-        >
-          Files
+      <TopBar
+        leading={
+          renaming ? (
+            <form onSubmit={(event) => { event.preventDefault(); commitName(); }} className="flex items-center gap-2">
+              <input aria-label="Project name" value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} className="h-9 w-40 rounded-full bg-white/10 px-3 text-[13px] text-white" />
+              <button type="submit" className="h-9 rounded-full bg-white/10 px-3 text-[13px] text-white">Save</button>
+            </form>
+          ) : (
+            <span className="flex min-w-0 max-w-[18rem] items-center gap-2">
+              <button type="button" title="Rename project" onClick={() => { setNameDraft(project.name); setRenaming(true); }} className="truncate text-[13px] text-white/70">{project.name}</button>
+              <RepoAvatar origin={project.origin} />
+              <button type="button" title="Duplicate project" aria-label="Duplicate project" onClick={duplicate} className="h-9 rounded-full bg-white/10 px-2 text-[13px] text-white">Copy</button>
+            </span>
+          )
+        }
+        primary={
+          <>
+            <button
+              type="button"
+              onClick={() => { void handleBuild(); }}
+              disabled={busy}
+              aria-busy={building}
+              className="inline-flex h-11 items-center gap-2 rounded-full bg-white/10 px-3.5 text-[13px] font-semibold text-white disabled:opacity-50 md:h-9"
+            >
+              {building && <span className="spinner" aria-hidden="true" />}
+              {building ? 'Building' : 'Build'}
+            </button>
+            <button
+              type="button"
+              onClick={() => { void handleDeploy(); }}
+              disabled={!deployReady && !mainnetArmed}
+              title={deployReason}
+              aria-disabled={!deployReady && !mainnetArmed}
+              className={`inline-flex h-11 items-center rounded-full px-3.5 text-[13px] font-semibold md:h-9 ${deployReady || mainnetArmed ? '' : 'cursor-not-allowed bg-white/10 text-white/45'}`}
+              style={deployReady || mainnetArmed ? { background: 'var(--color-accent)', color: 'var(--color-accent-ink)' } : undefined}
+            >
+              <span className="md:hidden">{deploying ? '…' : mainnetArmed ? 'Confirm' : 'Deploy'}</span>
+              <span className="hidden md:inline">{deployLabel}</span>
+            </button>
+          </>
+        }
+      >
+        <div className="flex w-full flex-col gap-2 md:hidden">
+          {renaming ? (
+            <form onSubmit={(event) => { event.preventDefault(); commitName(); }} className="flex gap-2">
+              <input aria-label="Project name" value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} className="h-11 min-w-0 flex-1 rounded-full bg-white/10 px-3 text-[13px] text-white" />
+              <button type="submit" className="h-11 rounded-full bg-white/10 px-3 text-[13px] text-white">Save</button>
+            </form>
+          ) : (
+            <button type="button" className="h-11 rounded-full bg-white/10 px-3 text-[13px] text-white" onClick={() => { setNameDraft(project.name); setRenaming(true); }}>Rename project</button>
+          )}
+          <button type="button" className="h-11 rounded-full bg-white/10 px-3 text-[13px] text-white" onClick={duplicate}>Duplicate project</button>
+          <button type="button" className="h-11 rounded-full bg-white/10 px-3 text-[13px] text-white" onClick={() => setFilesOpen((open) => !open)}>Files</button>
+        </div>
+        <button type="button" onClick={() => { void handleTest(); }} disabled={busy} title="Run #[test] functions in the browser" className="h-11 w-full rounded-full bg-white/10 px-3 text-[13px] font-semibold text-white disabled:opacity-50 md:h-9 md:w-auto">
+          {testing ? 'Testing…' : 'Test'}
         </button>
+        <button type="button" onClick={() => { void shareProject(); }} title="Copy a link that opens this package" className="h-11 w-full rounded-full bg-white/10 px-3 text-[13px] text-white md:h-9 md:w-auto">
+          {shareNote || 'Share'}
+        </button>
+        <button type="button" onClick={() => { setGuideOpen((open) => !open); if (!guideOpen) setInteractOpen(false); }} aria-pressed={guideOpen} className="h-11 w-full rounded-full bg-white/10 px-3 text-[13px] text-white md:h-9 md:w-auto">Guide</button>
+        <button type="button" onClick={() => { setInteractOpen((open) => !open); if (!interactOpen) setGuideOpen(false); }} aria-pressed={interactOpen} className="h-11 w-full rounded-full bg-white/10 px-3 text-[13px] text-white md:h-9 md:w-auto">Interact</button>
         <WalletBar />
-        <button
-          type="button"
-          onClick={() => { void handleBuild(); }}
-          disabled={building || deploying}
-          className="h-9 px-3.5 rounded-full text-[13px] font-semibold bg-white/10 text-white disabled:opacity-50"
-        >
-          {building ? 'Building…' : 'Build'}
-        </button>
-        <button
-          type="button"
-          onClick={() => { void handleDeploy(); }}
-          disabled={building || deploying}
-          className="h-9 px-3.5 rounded-full text-[13px] font-semibold disabled:opacity-50"
-          style={{ background: 'var(--color-accent)', color: 'var(--color-accent-ink)' }}
-        >
-          {deployLabel}
-        </button>
       </TopBar>
 
       <div ref={frameRef} className="glass relative mx-3 mt-3 flex min-h-0 flex-1 overflow-hidden rounded-[20px] sm:mx-4">
@@ -492,6 +733,42 @@ export default function Playground({ projectId }: { projectId: string }) {
         </aside>
         {filesOpen && <Sash axis="x" label="Resize files" onMove={resizeFiles} onReset={resetFiles} />}
 
+        {guideOpen && (
+          <>
+            {guideMode !== 'dock' && (
+              <button type="button" aria-label="Hide guide" className="fade-in absolute inset-0 z-20 bg-black/40" onClick={() => setGuideOpen(false)} />
+            )}
+            <aside
+              data-guide-mode={guideMode}
+              className={guideMode === 'dock'
+                ? 'slide-in-left relative flex min-w-0 shrink-0 flex-col border-r'
+                : guideMode === 'float'
+                  ? 'slide-in-left absolute inset-y-2 left-2 z-30 flex w-[min(400px,calc(100%-4rem))] flex-col overflow-hidden rounded-[18px] border shadow-2xl'
+                  : 'slide-in-up absolute inset-x-0 bottom-0 z-30 flex max-h-[78%] min-h-[45%] flex-col overflow-hidden rounded-t-[22px] border-t shadow-2xl'}
+              style={{
+                width: guideMode === 'dock' ? guideWidth : undefined,
+                background: 'var(--color-surface)',
+                borderColor: 'var(--color-hairline)',
+                backdropFilter: guideMode === 'dock' ? undefined : 'blur(22px) saturate(1.4)',
+              }}
+            >
+              <TutorialGuide
+                tutorial={tutorialById(activeTutorial)}
+                step={guideStep}
+                onStep={setGuideStep}
+                onApply={applyCheckpoint}
+                onAction={runTutorialAction}
+                onStart={startTutorial}
+                onClose={() => setGuideOpen(false)}
+                variant={guideMode}
+              />
+            </aside>
+            {guideMode === 'dock' && (
+              <Sash axis="x" label="Resize guide" onMove={resizeGuide} onReset={() => { guideWidthRef.current = GUIDE_DEFAULT; setGuideWidth(GUIDE_DEFAULT); localStorage.setItem(GUIDE_KEY, String(GUIDE_DEFAULT)); }} />
+            )}
+          </>
+        )}
+
         <div ref={columnRef} className="flex-1 flex flex-col min-w-0">
           <div className="flex min-h-0 flex-1" style={{ borderColor: 'var(--color-hairline)' }}>
             <EditorGrid
@@ -531,11 +808,11 @@ export default function Playground({ projectId }: { projectId: string }) {
           </div>
           {outputOpen && <Sash axis="y" label="Resize output" onMove={resizeOutput} onReset={resetOutput} />}
           <div className="flex flex-col shrink-0 border-t min-h-0" style={{ background: 'var(--color-surface)', borderColor: 'var(--color-hairline)', height: outputOpen ? outputHeight : undefined }}>
-            <div className="flex items-center gap-3 px-4 py-2 min-w-0">
+            <div className="flex h-9 items-center gap-3 px-4 min-w-0">
               <button
                 type="button"
                 onClick={() => setOutputOpen((open) => !open)}
-                className="flex min-w-0 items-center gap-2 text-[13px]"
+                className="flex h-full min-w-0 items-center gap-2 text-[13px]"
                 style={{ color: 'var(--color-ink-subtle)' }}
                 aria-expanded={outputOpen}
               >
@@ -544,7 +821,16 @@ export default function Playground({ projectId }: { projectId: string }) {
                 </svg>
                 Output
                 {errorCount > 0 ? <span style={{ color: 'var(--color-danger)' }}>{` · ${errorCount} error${errorCount === 1 ? '' : 's'}`}</span> : ''}
-                {session.address ? ` · Imported key ${shortAddress(session.address)}` : account ? ` · ${shortAddress(account.address)}` : ''}
+                {session.address ? ` · ${session.kind === 'burner' ? 'Burner' : 'Imported key'} ${shortAddress(session.address)}` : account ? ` · ${shortAddress(account.address)}` : ''}
+              </button>
+              <button
+                type="button"
+                title="Format the open Move file"
+                onClick={() => window.dispatchEvent(new CustomEvent('yeti-format-move', { detail: currentFile }))}
+                className="ml-auto inline-flex h-6 items-center rounded-full px-3 py-0.5 text-[13px]"
+                style={{ color: 'var(--color-ink-subtle)' }}
+              >
+                Format
               </button>
             </div>
             {outputOpen && (
@@ -576,6 +862,89 @@ export default function Playground({ projectId }: { projectId: string }) {
             )}
           </div>
         </div>
+        {interactOpen && (
+          <button type="button" aria-label="Hide interact" className="fade-in absolute inset-0 z-30 bg-black/40 md:hidden" onClick={() => setInteractOpen(false)} />
+        )}
+        {!interactOpen && (
+          <button
+            type="button"
+            onClick={() => { setInteractOpen(true); setGuideOpen(false); }}
+            aria-label="Open interact panel"
+            title="Slide open the Interact panel"
+            className="interact-pull absolute right-0 top-1/2 z-30 hidden -translate-y-1/2 flex-col items-center gap-2 rounded-l-xl border border-r-0 px-1.5 py-3 text-[11px] font-semibold uppercase tracking-wider transition-colors md:flex"
+            style={{ background: 'var(--color-surface)', borderColor: 'var(--color-hairline)', color: 'var(--color-accent-soft)', boxShadow: '-6px 0 18px rgb(0 0 0 / 0.18)' }}
+          >
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M8 2.2 L4 6 L8 9.8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            <span style={{ writingMode: 'vertical-rl' }}>Interact</span>
+          </button>
+        )}
+        <aside
+          aria-label="Interact"
+          aria-hidden={!interactOpen}
+          inert={!interactOpen}
+          data-open={interactOpen ? 'true' : 'false'}
+          data-resizing={interactResizing ? 'true' : 'false'}
+          className="interact-drawer absolute inset-y-0 right-0 z-40 flex max-w-full flex-col border-l md:inset-y-2 md:right-2 md:max-w-[calc(100%-1rem)] md:rounded-[18px] md:border"
+          style={{
+            width: wide ? (interactWide ? 'min(960px, calc(100% - 3rem))' : interactWidth) : 'min(26rem, 94vw)',
+            transform: interactOpen ? 'translateX(0)' : 'translateX(calc(100% + 1rem))',
+            background: 'var(--color-surface)',
+            borderColor: 'var(--color-hairline)',
+            backdropFilter: 'blur(24px) saturate(1.5)',
+            boxShadow: interactOpen ? '-18px 0 48px rgb(0 0 0 / 0.35)' : 'none',
+          }}
+        >
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize interact"
+            title="Drag to resize. Double-click to reset."
+            className="group absolute inset-y-0 -left-1.5 z-10 hidden w-3 cursor-ew-resize touch-none md:block"
+            onDoubleClick={() => { interactWidthRef.current = INTERACT_DEFAULT; setInteractWidth(INTERACT_DEFAULT); setInteractWide(false); }}
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              const node = event.currentTarget;
+              let last = event.clientX;
+              if (interactWide) {
+                const current = node.parentElement?.getBoundingClientRect().width ?? interactWidthRef.current;
+                interactWidthRef.current = current;
+                setInteractWidth(current);
+                setInteractWide(false);
+              }
+              setInteractResizing(true);
+              try { node.setPointerCapture(event.pointerId); } catch { /* synthetic pointer */ }
+              const move = (moveEvent: PointerEvent) => {
+                const delta = moveEvent.clientX - last;
+                last = moveEvent.clientX;
+                if (delta) resizeInteract(delta);
+              };
+              const up = () => {
+                setInteractResizing(false);
+                node.removeEventListener('pointermove', move);
+                node.removeEventListener('pointerup', up);
+                node.removeEventListener('pointercancel', up);
+              };
+              node.addEventListener('pointermove', move);
+              node.addEventListener('pointerup', up);
+              node.addEventListener('pointercancel', up);
+            }}
+          >
+            <span className="pointer-events-none absolute left-1/2 top-1/2 h-10 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/40 opacity-60 transition-opacity group-hover:opacity-100" />
+          </div>
+          <InteractPanel
+            projectId={project.id}
+            network={network}
+            packageId={publishedId}
+            files={project.files}
+            origin={project.origin}
+            wide={wide && (interactWide || interactWidth >= 680)}
+            expanded={interactWide}
+            canExpand={wide}
+            onToggleExpand={() => setInteractWide((value) => !value)}
+            onClose={() => setInteractOpen(false)}
+            onUpgraded={(id) => setPublishedId(id)}
+          />
+        </aside>
       </div>
       {pendingDelete && (
         <div

@@ -189,6 +189,16 @@ export function setSplitRatio(node: EditorNode, splitId: string, ratio: number):
   };
 }
 
+/** Prefer a module under sources/ when nothing has been opened yet. */
+export function preferredSourceFile(files: readonly string[]): string {
+  const move = files.filter((file) => file.endsWith('.move'));
+  const sources = move.filter((file) => file.split('/').filter(Boolean)[0] === 'sources');
+  const pool = (sources.length > 0 ? sources : move).slice().sort((a, b) => a.localeCompare(b));
+  if (pool[0]) return pool[0];
+  if (files.includes('Move.toml')) return 'Move.toml';
+  return files[0] ?? '';
+}
+
 export function restoreLayout(
   raw: unknown,
   files: readonly string[],
@@ -198,7 +208,8 @@ export function restoreLayout(
   const available = new Set(files);
   const parsed = parseNode(raw);
   const pruned = parsed ? pruneMissing(parsed, available) : null;
-  const fallback = available.has(activeFile ?? '') ? activeFile ?? '' : files[0] ?? '';
+  const explicit = activeFile && available.has(activeFile) ? activeFile : '';
+  const fallback = explicit || preferredSourceFile(files);
   const layout = pruned && countPanes(pruned) > 0 ? pruned : singlePane(fallback);
   const panes = listPanes(layout);
   const active = panes.find((pane) => pane.id === activePane) ?? panes.find((pane) => pane.tabs.includes(activeFile ?? '')) ?? panes[0];

@@ -233,7 +233,7 @@ function TreeRows({
               <button
                 type="button"
                 aria-label={`Duplicate ${node.name}`}
-                title="Duplicate"
+                title={`Duplicate ${node.name}`}
                 onClick={() => onDuplicate(node.path)}
                 className="h-6 w-6 shrink-0 rounded-md text-[12px] leading-none hover:bg-[var(--color-surface-2)]"
                 style={{ color: 'var(--color-ink-subtle)' }}
@@ -244,6 +244,7 @@ function TreeRows({
             <button
               type="button"
               aria-label={`Delete ${node.name}`}
+              title={`Delete ${node.name}`}
               onClick={() => onDelete(node.path, !node.file)}
               className="mr-1 h-6 w-6 shrink-0 rounded-md text-[14px] leading-none hover:bg-[var(--color-surface-2)]"
               style={{ color: 'var(--color-ink-subtle)' }}
@@ -349,6 +350,7 @@ export default function FileTree({
           <button
             type="button"
             aria-label="New file"
+            title="New file"
             onClick={() => { setCreating('file'); setCreateError(''); }}
             className="h-6 w-6 inline-flex items-center justify-center rounded-md text-[16px] leading-none hover:bg-[var(--color-surface-2)]"
             style={{ color: 'var(--color-ink-subtle)' }}
@@ -367,8 +369,8 @@ export default function FileTree({
           </button>
           <button
             type="button"
-            aria-label="Save package to a folder"
-            title="Save package to a folder"
+            aria-label="Save package to a folder or download a zip"
+            title="Save package to a folder or download a zip"
             onClick={onDownload}
             className="h-6 w-6 inline-flex items-center justify-center rounded-md text-[13px] leading-none hover:bg-[var(--color-surface-2)]"
             style={{ color: 'var(--color-ink-subtle)' }}
@@ -378,6 +380,7 @@ export default function FileTree({
           <button
             type="button"
             aria-label="Hide files"
+            title="Hide files"
             onClick={onCollapse}
             className="h-6 w-6 inline-flex items-center justify-center rounded-md hover:bg-[var(--color-surface-2)]"
             style={{ color: 'var(--color-ink-subtle)' }}

@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useCurrentAccount, useDAppKit } from '@mysten/dapp-kit-react';
+import { requestBalanceRefresh } from '@/lib/balance-refresh';
 import { explorerTxUrl } from '@/lib/deploy';
 import { formatMist, formatWait } from '@/lib/faucet';
 import { shortAddress } from '@/lib/packages';
@@ -85,6 +86,7 @@ export default function GetSui({ dismissed = false, onOpen }: { dismissed?: bool
         return;
       }
       setDigest(body.digest ?? null);
+      requestBalanceRefresh();
       const sent = body.amountMist ? `${formatMist(body.amountMist)} SUI` : amountLabel;
       setMessage(`Sent ${sent} to ${shortAddress(recipient)}.`);
       setStatus((current) => current ? { ...current, nextAt: Date.now() + 24 * 60 * 60 * 1000, inflight: false } : current);
@@ -107,13 +109,13 @@ export default function GetSui({ dismissed = false, onOpen }: { dismissed?: bool
           if (next) onOpen?.();
           return next;
         })}
-        className="h-9 px-3.5 rounded-full text-[13px] bg-white/10 text-white"
+        className="h-11 w-full rounded-full bg-white/10 px-3.5 text-[13px] text-white md:h-9 md:w-auto"
       >
         Get Sui
       </button>
       {open && (
         <div
-          className="menu-panel absolute right-0 top-12 z-40 w-[min(20rem,calc(100vw-1.5rem))] rounded-2xl p-4 text-[13px] leading-relaxed"
+          className="menu-panel static z-40 mt-2 w-full rounded-2xl p-4 text-[13px] leading-relaxed md:absolute md:right-0 md:top-12 md:mt-0 md:w-[min(20rem,calc(100vw-1.5rem))]"
         >
           <p className="mb-2 text-[11px] font-medium uppercase tracking-[0.14em] text-[#A3A39C]">
             {network === 'mainnet' ? 'Mainnet' : 'Testnet'}

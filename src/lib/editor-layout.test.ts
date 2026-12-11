@@ -13,6 +13,7 @@ import {
   openFile,
   placeTab,
   renameLayoutPaths,
+  preferredSourceFile,
   restoreLayout,
   setSplitRatio,
   singlePane,
@@ -130,6 +131,12 @@ describe('editor layout', () => {
     const open = ['sources/checkout.move', 'tests/checkout.move'];
     assert.equal(tabLabel('sources/checkout.move', open), 'sources/checkout.move');
     assert.equal(tabLabel('sources/treasury.move', ['sources/treasury.move']), 'treasury.move');
+  });
+
+  it('opens a sources module when the project has not chosen a file', () => {
+    assert.equal(preferredSourceFile(['Move.toml', 'sources/hello.move', 'tests/hello.move']), 'sources/hello.move');
+    const restored = restoreLayout(undefined, ['Move.toml', 'sources/hello.move']);
+    assert.equal(restored.file, 'sources/hello.move');
   });
 
   it('drops a saved pane whose file is gone', () => {

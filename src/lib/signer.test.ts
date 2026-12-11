@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
-import { keypairFromSecret } from './signer';
+import { createBurnerKeypair, keypairFromSecret } from './signer';
 
 describe('keypairFromSecret', () => {
   it('reads a suiprivkey export and a hex seed', () => {
@@ -20,6 +20,12 @@ describe('keypairFromSecret', () => {
   it('reads a recovery phrase', () => {
     const phrase = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
     assert.equal(keypairFromSecret(phrase).toSuiAddress(), Ed25519Keypair.deriveKeypair(phrase).toSuiAddress());
+  });
+
+  it('makes an Ed25519 burner that can be imported again', () => {
+    const burner = createBurnerKeypair();
+    assert.equal(keypairFromSecret(burner.getSecretKey()).toSuiAddress(), burner.toSuiAddress());
+    assert.equal(createBurnerKeypair().toSuiAddress() === burner.toSuiAddress(), false);
   });
 
   it('rejects garbage without echoing it back', () => {
