@@ -89,7 +89,7 @@ export default function GetSui({ dismissed = false, onOpen }: { dismissed?: bool
       setMessage(`Sent ${sent} to ${shortAddress(recipient)}.`);
       setStatus((current) => current ? { ...current, nextAt: Date.now() + 24 * 60 * 60 * 1000, inflight: false } : current);
       const balanceResponse = await dAppKit.getClient('testnet').getBalance({ owner: recipient });
-      const mist = balanceResponse.balance.addressBalance || balanceResponse.balance.balance;
+      const mist = balanceResponse.balance.balance;
       setBalance(formatMist(mist));
     } catch {
       setMessage('The drip could not be sent.');

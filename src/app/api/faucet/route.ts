@@ -118,7 +118,7 @@ async function reserveStatus(): Promise<{ funded: boolean; balanceMist: string |
     const keypair = keypairFromSecret(process.env.FAUCET_PRIVATE_KEY ?? '');
     const client = new SuiGrpcClient({ network: 'testnet', baseUrl: TESTNET_URL });
     const response = await client.getBalance({ owner: keypair.toSuiAddress() });
-    const raw = response.balance?.addressBalance || response.balance?.balance || '0';
+    const raw = response.balance?.balance || '0';
     const balance = BigInt(raw);
     return { funded: faucetReserveOk(balance), balanceMist: balance.toString() };
   } catch {
