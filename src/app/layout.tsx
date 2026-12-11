@@ -22,8 +22,28 @@ const mono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://yp.cybwithflourish.tech"),
   title: "Yeti's Playground",
   description: "Edit, build, and deploy Sui Move packages in the browser.",
+  openGraph: {
+    title: "Yeti's Playground",
+    description: "Edit, build, and deploy Sui Move packages in the browser.",
+    url: "https://yp.cybwithflourish.tech",
+    siteName: "Yeti's Playground",
+    type: "website",
+    images: [
+      {
+        url: "/yetis-playground-horizontal-navy-text-3000w.png",
+        alt: "Yeti's Playground",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Yeti's Playground",
+    description: "Edit, build, and deploy Sui Move packages in the browser.",
+    images: ["/yetis-playground-horizontal-navy-text-3000w.png"],
+  },
 };
 
 const themeScript = `(function(){try{var t=localStorage.getItem('yeti-playground-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;}catch(e){}})();`;
