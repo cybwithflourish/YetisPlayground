@@ -49,9 +49,11 @@ export default function EditorGrid(props: EditorGridProps) {
     const end = () => setDragKind(null);
     window.addEventListener('dragstart', start);
     window.addEventListener('dragend', end);
+    window.addEventListener('drop', end);
     return () => {
       window.removeEventListener('dragstart', start);
       window.removeEventListener('dragend', end);
+      window.removeEventListener('drop', end);
     };
   }, []);
 
@@ -348,7 +350,6 @@ function PaneBody({
   return (
     <div className="relative min-h-0 flex-1">
       <MoveEditor
-        key={file}
         path={file || 'untitled.move'}
         value={files[file] ?? ''}
         onChange={(value) => onChange(file, value)}

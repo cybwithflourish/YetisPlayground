@@ -105,6 +105,21 @@ export default function MoveEditor({ path, value, onChange, diagnostics, reveal 
     api.editor.focus();
   }, [api, path, reveal]);
 
+  useEffect(() => {
+    if (!api) return;
+    const layout = () => api.editor.layout();
+    layout();
+    let second = 0;
+    const frame = window.requestAnimationFrame(() => {
+      layout();
+      second = window.requestAnimationFrame(layout);
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.cancelAnimationFrame(second);
+    };
+  }, [api, path]);
+
   return (
     <Editor
       height="100%"
@@ -117,6 +132,7 @@ export default function MoveEditor({ path, value, onChange, diagnostics, reveal 
       }}
       value={value}
       onChange={onChange}
+      keepCurrentModel
       theme={dark ? 'yeti-dark' : 'yeti-light'}
       options={{
         minimap: { enabled: false },
