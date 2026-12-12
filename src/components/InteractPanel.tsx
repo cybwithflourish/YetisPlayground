@@ -3,7 +3,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
-import { useDAppKit } from '@mysten/dapp-kit-react';
+import { useCurrentAccount, useDAppKit } from '@mysten/dapp-kit-react';
 import { isValidSuiAddress } from '@mysten/sui/utils';
 import { useSessionSigner } from '@/components/SessionSigner';
 import { requestBalanceRefresh } from '@/lib/balance-refresh';
@@ -53,6 +53,9 @@ export default function InteractPanel({
 }) {
   const dAppKit = useDAppKit();
   const session = useSessionSigner();
+  const account = useCurrentAccount();
+  // Same precedence as the top bar and Deploy: a burner or imported key signs first, then the connected wallet.
+  const activeAddress = session.address ?? account?.address ?? null;
   const [draft, setDraft] = useState(packageId ?? '');
   const [loadedId, setLoadedId] = useState('');
   const [modules, setModules] = useState<MoveModuleView[]>([]);
@@ -78,8 +81,9 @@ export default function InteractPanel({
   const parameters = selected ? callParameters(selected) : [];
 
   useEffect(() => {
+    // packageId changes after a deploy or upgrade, which just saved a new record.
     setRecords(readDeployments(localStorage));
-  }, [projectId, network]);
+  }, [projectId, network, packageId]);
 
   const loadPackage = useCallback(async (id: string) => {
     const packageIdValue = id.trim();
@@ -129,21 +133,21 @@ export default function InteractPanel({
     }
   };
 
-  const owner = session.address;
+  const owner = activeAddress;
   useEffect(() => {
     if (!owner) {
       setObjects([]);
       return;
     }
     void refreshObjects(owner);
-    // Refresh when the signer or network changes. Calls below refresh again.
+    // Refresh when the signer, network or published package changes. Calls below refresh again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [owner, network]);
+  }, [owner, network, packageId]);
 
   const run = async (mode: 'call' | 'inspect') => {
     if (!selected) return;
-    const sender = session.address ?? '0x0000000000000000000000000000000000000000000000000000000000000000';
-    if (mode === 'call' && !session.address) {
+    const sender = activeAddress ?? '0x0000000000000000000000000000000000000000000000000000000000000000';
+    if (mode === 'call' && !activeAddress) {
       setError('Connect a wallet, create a burner, or import a key to send a transaction.');
       return;
     }
@@ -178,7 +182,7 @@ export default function InteractPanel({
       setResult(view);
       if (view.upgradeCapId) storeCap(loadedId, view.upgradeCapId, view.digest);
       requestBalanceRefresh();
-      if (session.address) void refreshObjects(session.address);
+      if (activeAddress) void refreshObjects(activeAddress);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'The call failed.');
     } finally {
@@ -205,7 +209,7 @@ export default function InteractPanel({
       setError('Save an UpgradeCap id for this package before upgrading.');
       return;
     }
-    if (!session.address) {
+    if (!activeAddress) {
       setError('Connect a wallet or key to upgrade.');
       return;
     }
@@ -223,7 +227,7 @@ export default function InteractPanel({
         dependencies: built.dependencies,
         packageId: loadedId,
         upgradeCapId: cap,
-        sender: session.address,
+        sender: activeAddress,
         digest,
       });
       const client = dAppKit.getClient(network);
@@ -352,13 +356,13 @@ export default function InteractPanel({
   const objectsSection = (
     <Section
       title="Owned objects"
-      hint={session.address ? `${objects.length}` : 'No account'}
+      hint={activeAddress ? `${objects.length}` : 'No account'}
       icon="cube"
-      action={session.address ? <button type="button" className="h-7 rounded-full px-2.5 text-[12px] transition-colors hover:bg-[var(--color-surface-2)]" style={{ color: 'var(--color-accent-soft)' }} onClick={() => { void refreshObjects(session.address ?? ''); }}>Refresh</button> : undefined}
+      action={activeAddress ? <button type="button" className="h-7 rounded-full px-2.5 text-[12px] transition-colors hover:bg-[var(--color-surface-2)]" style={{ color: 'var(--color-accent-soft)' }} onClick={() => { void refreshObjects(activeAddress ?? ''); }}>Refresh</button> : undefined}
     >
-      {!session.address && <p style={{ color: 'var(--color-ink-subtle)' }}>Connect an account to list its objects.</p>}
+      {!activeAddress && <p style={{ color: 'var(--color-ink-subtle)' }}>Connect an account to list its objects.</p>}
       {objectsError && <p style={{ color: 'var(--color-danger)' }}>{objectsError}</p>}
-      {session.address && objects.length === 0 && !objectsError && <p style={{ color: 'var(--color-ink-subtle)' }}>No objects yet. Deploy or call a function to create some.</p>}
+      {activeAddress && objects.length === 0 && !objectsError && <p style={{ color: 'var(--color-ink-subtle)' }}>No objects yet. Deploy or call a function to create some.</p>}
       <ul className="flex max-h-72 flex-col gap-1.5 overflow-y-auto">
         {objects.map((object) => (
           <li key={object.objectId} className="rounded-xl border px-3 py-2" style={{ borderColor: 'var(--color-hairline)', background: 'var(--color-surface-2)' }}>
