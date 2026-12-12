@@ -44,6 +44,7 @@ function patchBundle(src) {
   next = patchTreeRev(next);
   next = patchDotSubdir(next);
   next = patchRawFallback(next);
+  next = patchFetchRetry(next);
   return next;
 }
 
@@ -106,6 +107,17 @@ function patchRawFallback(src) {
   );
 }
 
+/**
+ * A build pulls a few hundred framework files at once. One dropped connection or a 5xx/429 used to
+ * fail the whole build with "Failed to fetch file: ...". Retry those up to three times with backoff.
+ */
+function patchFetchRetry(src) {
+  return src.replace(
+    /let (\w+)=await fetch\((\w+),\{headers:(\w+)\}\);if\(!\1\.ok\)\{if\(\2\.startsWith\("https:\/\/raw\.githubusercontent\.com\/"\)\)/g,
+    (_match, response, url, headers) => `let ${response};for(let attempt$=0;;attempt$++){try{${response}=await fetch(${url},{headers:${headers}})}catch{${response}=null}if(${response}&&(${response}.ok||(${response}.status<500&&${response}.status!==429))||attempt$>=3)break;await new Promise(q=>setTimeout(q,300*2**attempt$))}if(!${response})return null;if(!${response}.ok){if(${url}.startsWith("https://raw.githubusercontent.com/"))`,
+  );
+}
+
 function landed(src) {
   const legacy = src.includes('async loadFromLockfileV4(');
   const modern = src.includes('relativePathForSubdir(');
@@ -113,6 +125,7 @@ function landed(src) {
   if (src.includes('git/trees/${') && !src.includes('git/trees/${encodeURIComponent(')) return false;
   if (modern && !src.includes('==="./"')) return false;
   if (src.includes('async fetchContent(') && !src.includes('application/vnd.github.raw')) return false;
+  if (src.includes('async fetchContent(') && !src.includes('attempt$>=3')) return false;
   if (legacy && src.includes('let o=rootFiles["Move.toml"]')) return false;
   if (legacy && !src.includes('"root"in r.source){i.set(d,rootPackage)')) return false;
   return true;

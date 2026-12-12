@@ -2,13 +2,6 @@
 
 import type { FileMap, NetworkName } from './types';
 
-const FRAMEWORK_GIT = 'https://github.com/MystenLabs/sui.git';
-
-const FRAMEWORK_PACKAGES = [
-  { name: 'Sui', subdir: 'crates/sui-framework/packages/sui-framework' },
-  { name: 'MoveStdlib', subdir: 'crates/sui-framework/packages/move-stdlib' },
-] as const;
-
 /**
  * The in-browser builder (@zktx.io/sui-move-builder 0.5.x) ships a Sui 1.7x compiler and VM.
  * The moving `framework/<network>` branches now carry framework bytecode that this VM rejects
@@ -38,13 +31,13 @@ export function pinFrameworkRev(files: FileMap, network: NetworkName): { files: 
 }
 
 /**
- * The sui CLI adds Sui and MoveStdlib even when Move.toml leaves [dependencies] empty
- * and records them only in Move.lock. This compiler links a library only when the
- * manifest names it, so those packages fail with "address 'sui' is not assigned".
- * Writing the two git deps gives the resolver a name to attach, and a lockfile pin
- * still supplies the bytes when that pin can be fetched.
+ * Packages from the sui CLI often leave [dependencies] empty: Sui and MoveStdlib are implicit and
+ * Move.lock records the pin. The builder (0.5.x) supplies those implicit packages itself, at a
+ * framework its VM verifies. Naming them in the manifest now breaks the build:
+ *   input_validation: The `MoveStdlib` dependency is implicitly provided and should not be defined in your manifest.
+ * So this only repairs Move.lock merge conflicts and drops a named MystenLabs MoveStdlib.
  */
-export function ensureFramework(files: FileMap, network: NetworkName): { files: FileMap; notes: string[] } {
+export function ensureFramework(files: FileMap): { files: FileMap; notes: string[] } {
   const toml = files['Move.toml'];
   if (!toml) return { files, notes: [] };
 
@@ -57,36 +50,55 @@ export function ensureFramework(files: FileMap, network: NetworkName): { files: 
     notes.push('Move.lock still had a merge conflict, so this build kept the first side.');
   }
 
-  if (declaresFramework(toml)) return { files: next, notes };
-
-  const rev = `framework/${network}`;
-  const lines = FRAMEWORK_PACKAGES.map(
-    (pkg) => `${pkg.name} = { git = "${FRAMEWORK_GIT}", subdir = "${pkg.subdir}", rev = "${rev}" }`,
-  );
-  notes.push('Attached Sui and MoveStdlib so this package can use the framework.');
-  return { files: { ...next, 'Move.toml': withDependencies(toml, lines) }, notes };
-}
-
-function declaresFramework(toml: string): boolean {
-  return dependencySection(toml)
-    .split('\n')
-    .some((line) => {
-      const code = line.replace(/#.*$/, '').trim();
-      return /^(Sui|MoveStdlib)\s*=/.test(code) || code.includes('sui-framework');
-    });
-}
-
-function dependencySection(toml: string): string {
-  const match = toml.match(/(?:^|\n)\[dependencies\][ \t]*\r?\n([\s\S]*?)(?=\n\[|$)/);
-  return match?.[1] ?? '';
-}
-
-function withDependencies(toml: string, lines: string[]): string {
-  const block = lines.join('\n');
-  if (/(?:^|\n)\[dependencies\][ \t]*\r?\n/.test(toml)) {
-    return toml.replace(/(^|\n)\[dependencies\][ \t]*\r?\n/, `$1[dependencies]\n${block}\n`);
+  const manifest = dropImplicitStdlib(toml);
+  if (manifest !== toml) {
+    next = { ...next, 'Move.toml': manifest };
+    notes.push('Left out the MoveStdlib dependency. It comes with Sui, and the compiler rejects it when named.');
   }
-  return `${toml.trimEnd()}\n\n[dependencies]\n${block}\n`;
+  return { files: next, notes };
+}
+
+const IMPLICIT_ERROR = /dependency is implicitly provided and should not be defined/i;
+
+/** True for the builder error raised when the manifest names a framework package it supplies itself. */
+export function isImplicitFrameworkError(message: string | undefined): boolean {
+  return !!message && IMPLICIT_ERROR.test(message);
+}
+
+/**
+ * Drops MystenLabs framework git deps (Sui, MoveStdlib, SuiSystem, Bridge...) from [dependencies].
+ * Used when a dependency relies on the implicit framework, which the builder will not mix with a
+ * named one. The builder then links its own framework for the whole graph.
+ */
+export function withImplicitFramework(files: FileMap): { files: FileMap; notes: string[] } {
+  const toml = files['Move.toml'];
+  if (!toml) return { files, notes: [] };
+  const next = filterDependencyLines(toml, (code) => /^[A-Za-z_][A-Za-z0-9_]*\s*=/.test(code)
+    && /MystenLabs\/sui(\.git)?["/]/i.test(code)
+    && code.includes('crates/sui-framework/packages/'));
+  if (next === toml) return { files, notes: [] };
+  return {
+    files: { ...files, 'Move.toml': next },
+    notes: ['A dependency uses the implicit Sui framework, so this build links the framework implicitly too.'],
+  };
+}
+
+function filterDependencyLines(toml: string, drop: (code: string) => boolean): string {
+  const match = toml.match(/(^|\n)\[dependencies\][ \t]*\r?\n([\s\S]*?)(?=\n\[|$)/);
+  if (!match || match.index === undefined) return toml;
+  const body = match[2];
+  const kept = body
+    .split('\n')
+    .filter((line) => !drop(line.replace(/#.*$/, '').trim()))
+    .join('\n');
+  if (kept === body) return toml;
+  const start = match.index + match[0].length - body.length;
+  return toml.slice(0, start) + kept + toml.slice(start + body.length);
+}
+
+/** Drops a MystenLabs `MoveStdlib = { ... }` line from [dependencies]. A different package named MoveStdlib stays. */
+export function dropImplicitStdlib(toml: string): string {
+  return filterDependencyLines(toml, (code) => /^MoveStdlib\s*=/.test(code) && /MystenLabs\/sui/i.test(code) && code.includes('move-stdlib'));
 }
 
 /** Keep the text above ======= and drop the other side of each conflict. */

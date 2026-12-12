@@ -33,14 +33,63 @@ export function withMvrAddresses(toml: string, addresses: Record<string, string>
   return `${next.trimEnd()}\n\n[addresses]\n${pending.join('\n')}\n`;
 }
 
-export async function resolveMvrAddress(network: NetworkName, name: string): Promise<string> {
+export interface MvrGitSource {
+  git: string;
+  rev: string;
+  subdir?: string;
+}
+
+export interface MvrPackage {
+  address: string;
+  /** Source repo the registry records for this network. The builder needs it to fetch the package. */
+  source?: MvrGitSource;
+}
+
+interface MvrNameResponse {
+  package_address?: string;
+  git_info?: { repository_url?: string; path?: string; tag?: string } | null;
+}
+
+/** Reads the registry answer for one name. Pure so tests can cover it. */
+export function mvrPackageFromResponse(name: string, body: MvrNameResponse): MvrPackage {
+  if (!body.package_address?.startsWith('0x')) {
+    throw new Error(`The registry has no package address for ${name}.`);
+  }
+  const git = body.git_info?.repository_url?.trim();
+  const rev = body.git_info?.tag?.trim();
+  if (!git || !rev) return { address: body.package_address };
+  const subdir = (body.git_info?.path ?? '').trim().replace(/^\.?\/+|\/+$/g, '');
+  return {
+    address: body.package_address,
+    source: subdir && subdir !== '.' ? { git, rev, subdir } : { git, rev },
+  };
+}
+
+export async function resolveMvrPackage(network: NetworkName, name: string): Promise<MvrPackage> {
   const response = await fetch(`https://${network}.mvr.mystenlabs.com/v1/names/${name}`);
   if (!response.ok) {
     throw new Error(`Could not resolve ${name} on ${network} (${response.status}).`);
   }
-  const body = await response.json() as { package_address?: string };
-  if (!body.package_address?.startsWith('0x')) {
-    throw new Error(`The registry has no package address for ${name}.`);
-  }
-  return body.package_address;
+  return mvrPackageFromResponse(name, await response.json() as MvrNameResponse);
+}
+
+export async function resolveMvrAddress(network: NetworkName, name: string): Promise<string> {
+  return (await resolveMvrPackage(network, name)).address;
+}
+
+/**
+ * The in-browser builder only fetches git and local dependencies. An `r.mvr` dependency fails
+ * with "input_validation: Dependency '<name>' has unsupported source form". The sui CLI turns the
+ * name into the git source the registry records, so this does the same in the manifest.
+ */
+export function withMvrGitSources(toml: string, sources: Record<string, MvrGitSource>): string {
+  return toml.replace(MVR_DEPENDENCY, (line, name: string) => {
+    const source = sources[name];
+    if (!source) return line;
+    const indent = line.match(/^\s*/)?.[0] ?? '';
+    const parts = [`git = "${source.git}"`];
+    if (source.subdir) parts.push(`subdir = "${source.subdir}"`);
+    parts.push(`rev = "${source.rev}"`);
+    return `${indent}${name} = { ${parts.join(', ')} }`;
+  });
 }

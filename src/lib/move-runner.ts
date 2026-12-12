@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { prepareBuildFiles } from './compiler';
+import { failureMessage, prepareBuildFiles, withFrameworkRetry } from './compiler';
 import type { FileMap, NetworkName, ProjectOrigin } from './types';
 import { rootGitFromOrigin } from './packages';
 
@@ -25,16 +25,12 @@ export async function runMoveTests(
       await initMovePackageBuilder();
       ready = true;
     }
-    const result = await testMovePackage({
-      files: prepared.files,
-      network,
-      rootGit: rootGitFromOrigin(options?.origin),
-    });
-    if ('error' in result) {
-      const message = result.category ? `${result.category}: ${result.error}` : result.error;
-      return { error: message, notes: prepared.notes };
-    }
-    return { passed: result.passed, output: result.output, notes: prepared.notes };
+    const rootGit = rootGitFromOrigin(options?.origin);
+    const attempt = await withFrameworkRetry(prepared.files, (input) => testMovePackage({ files: input, network, rootGit }));
+    const notes = [...prepared.notes, ...attempt.notes];
+    const result = attempt.result;
+    if ('error' in result) return { error: failureMessage(result), notes };
+    return { passed: result.passed, output: result.output, notes };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return { error: message, notes: prepared.notes };
