@@ -10,6 +10,7 @@ import { useCurrentAccount, useDAppKit } from '@mysten/dapp-kit-react';
 import EditorGrid from '@/components/EditorGrid';
 import FileTree from '@/components/FileTree';
 import InteractPanel from '@/components/InteractPanel';
+import Modal from '@/components/Modal';
 import RepoAvatar from '@/components/RepoAvatar';
 import Sash from '@/components/Sash';
 import TopBar from '@/components/TopBar';
@@ -104,7 +105,6 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
   const [guideMode, setGuideMode] = useState<'dock' | 'float' | 'sheet'>('dock');
   const [pendingDelete, setPendingDelete] = useState<{ path: string; folder: boolean } | null>(null);
   const [skipDeletePrompt, setSkipDeletePrompt] = useState(false);
-  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const columnRef = useRef<HTMLDivElement>(null);
   const filesWidthRef = useRef(FILES_DEFAULT);
@@ -138,16 +138,6 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
     if (!tutorialId) return;
     if (window.matchMedia('(min-width: 768px)').matches) setGuideOpen(true);
   }, [tutorialId]);
-
-  useEffect(() => {
-    if (!pendingDelete) return;
-    cancelDeleteRef.current?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setPendingDelete(null);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [pendingDelete]);
 
   useEffect(() => {
     const saved = readPanels();
@@ -632,7 +622,7 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
         leading={
           renaming ? (
             <form onSubmit={(event) => { event.preventDefault(); commitName(); }} className="flex items-center gap-2">
-              <input aria-label="Project name" value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} className="h-9 w-40 rounded-full bg-white/10 px-3 text-[13px] text-white" />
+              <input aria-label="Project name" value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') setRenaming(false); }} className="h-9 w-40 rounded-full bg-white/10 px-3 text-[13px] text-white" />
               <button type="submit" className="h-9 rounded-full bg-white/10 px-3 text-[13px] text-white">Save</button>
             </form>
           ) : (
@@ -673,7 +663,7 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
         <div className="flex w-full flex-col gap-2 md:hidden">
           {renaming ? (
             <form onSubmit={(event) => { event.preventDefault(); commitName(); }} className="flex gap-2">
-              <input aria-label="Project name" value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} className="h-11 min-w-0 flex-1 rounded-full bg-white/10 px-3 text-[13px] text-white" />
+              <input aria-label="Project name" value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') setRenaming(false); }} className="h-11 min-w-0 flex-1 rounded-full bg-white/10 px-3 text-[13px] text-white" />
               <button type="submit" className="h-11 rounded-full bg-white/10 px-3 text-[13px] text-white">Save</button>
             </form>
           ) : (
@@ -747,7 +737,7 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
                   : 'slide-in-up absolute inset-x-0 bottom-0 z-30 flex max-h-[78%] min-h-[45%] flex-col overflow-hidden rounded-t-[22px] border-t shadow-2xl'}
               style={{
                 width: guideMode === 'dock' ? guideWidth : undefined,
-                background: 'var(--color-surface)',
+                background: guideMode === 'dock' ? 'var(--color-surface)' : 'var(--panel-bg)',
                 borderColor: 'var(--color-hairline)',
                 backdropFilter: guideMode === 'dock' ? undefined : 'blur(22px) saturate(1.4)',
               }}
@@ -888,7 +878,7 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
           style={{
             width: wide ? (interactWide ? 'min(960px, calc(100% - 3rem))' : interactWidth) : 'min(26rem, 94vw)',
             transform: interactOpen ? 'translateX(0)' : 'translateX(calc(100% + 1rem))',
-            background: 'var(--color-surface)',
+            background: 'var(--panel-bg)',
             borderColor: 'var(--color-hairline)',
             backdropFilter: 'blur(24px) saturate(1.5)',
             boxShadow: interactOpen ? '-18px 0 48px rgb(0 0 0 / 0.35)' : 'none',
@@ -947,54 +937,31 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
         </aside>
       </div>
       {pendingDelete && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center px-4"
-          style={{ background: 'rgb(0 0 0 / 0.62)' }}
-          onClick={() => setPendingDelete(null)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="delete-file-title"
-            className="w-full max-w-sm rounded-[20px] border p-5"
-            style={{ background: 'var(--color-canvas)', borderColor: 'var(--color-hairline)', boxShadow: '0 18px 48px rgb(0 0 0 / 0.45)' }}
-            onClick={(event) => event.stopPropagation()}
-          >
-            <h2 id="delete-file-title" className="display text-[24px]">Delete {pendingDelete.path.split('/').pop()}?</h2>
-            <p className="mt-2 text-[14px] leading-relaxed" style={{ color: 'var(--color-ink)' }}>
-              {pendingDelete.folder
-                ? `This removes ${pendingDelete.path} and every file inside it from the saved project in this browser.`
-                : `This removes ${pendingDelete.path} from the saved project in this browser.`}
-            </p>
-            <label className="mt-4 flex items-center gap-2 text-[13px]" style={{ color: 'var(--color-ink-subtle)' }}>
-              <input
-                type="checkbox"
-                checked={skipDeletePrompt}
-                onChange={(event) => setSkipDeletePrompt(event.target.checked)}
-              />
-              Don&apos;t ask again
-            </label>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                ref={cancelDeleteRef}
-                type="button"
-                onClick={() => setPendingDelete(null)}
-                className="h-9 rounded-full px-3.5 text-[13px]"
-                style={{ background: 'var(--color-surface-2)', color: 'var(--color-ink-strong)' }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={confirmDelete}
-                className="h-9 rounded-full px-3.5 text-[13px] font-semibold"
-                style={{ background: 'var(--color-ink-strong)', color: 'var(--color-canvas)' }}
-              >
-                Delete
-              </button>
-            </div>
+        <Modal onClose={() => setPendingDelete(null)} labelledBy="delete-file-title">
+          <h2 id="delete-file-title" className="display text-[24px] break-words">Delete {pendingDelete.path.split('/').pop()}?</h2>
+          <p className="mt-3 text-[14px] leading-relaxed break-words" style={{ color: 'var(--color-ink)' }}>
+            {pendingDelete.folder
+              ? `This removes ${pendingDelete.path} and every file inside it from the saved project in this browser.`
+              : `This removes ${pendingDelete.path} from the saved project in this browser.`}
+          </p>
+          <label className="mt-4 flex min-h-11 cursor-pointer items-center gap-2 text-[13px] sm:min-h-0" style={{ color: 'var(--color-ink-subtle)' }}>
+            <input
+              type="checkbox"
+              className="h-4 w-4 accent-[var(--color-accent)]"
+              checked={skipDeletePrompt}
+              onChange={(event) => setSkipDeletePrompt(event.target.checked)}
+            />
+            Don&apos;t ask again
+          </label>
+          <div className="mt-5 flex justify-end gap-2">
+            <button data-autofocus type="button" onClick={() => setPendingDelete(null)} className="dialog-btn h-11 rounded-full px-4 text-[13px] font-medium sm:h-10">
+              Cancel
+            </button>
+            <button type="button" onClick={confirmDelete} className="dialog-btn-danger h-11 rounded-full px-4 text-[13px] font-semibold sm:h-10">
+              Delete
+            </button>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

@@ -115,8 +115,8 @@ export default function TutorialGuide({
       </div>
       {tutorial && current && (
         <div className="flex shrink-0 items-center gap-2 border-t px-4 py-3" style={{ borderColor: 'var(--color-hairline)' }}>
-          <button type="button" disabled={index === 0} onClick={() => onStep(index - 1)} className="h-10 flex-1 rounded-full px-3 disabled:opacity-40 md:h-9" style={{ background: 'var(--color-surface-2)', color: 'var(--color-ink-strong)' }}>Back</button>
-          <button type="button" disabled={index >= total - 1} onClick={() => onStep(index + 1)} className="h-10 flex-1 rounded-full px-3 font-semibold disabled:opacity-40 md:h-9" style={{ background: 'var(--color-surface-2)', color: 'var(--color-ink-strong)' }}>Next</button>
+          <button type="button" disabled={index === 0} onClick={() => onStep(index - 1)} className="dialog-btn h-10 flex-1 rounded-full px-3 text-[13px] font-medium disabled:cursor-not-allowed disabled:opacity-40 md:h-9">Back</button>
+          <button type="button" disabled={index >= total - 1} onClick={() => onStep(index + 1)} className="dialog-btn-primary h-10 flex-1 rounded-full px-3 text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 md:h-9">Next</button>
         </div>
       )}
     </div>

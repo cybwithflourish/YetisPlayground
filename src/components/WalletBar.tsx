@@ -2,7 +2,7 @@
 
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useCurrentAccount, useDAppKit, useWalletConnection } from '@mysten/dapp-kit-react';
 import { ConnectButton } from '@mysten/dapp-kit-react/ui';
 import { BALANCE_REFRESH } from '@/lib/balance-refresh';
@@ -12,6 +12,7 @@ import type { NetworkName } from '@/lib/types';
 import GetSui from './GetSui';
 import { useSessionSigner } from './SessionSigner';
 import { useActiveNetwork } from './useActiveNetwork';
+import { useDismiss } from './useDismiss';
 
 export default function WalletBar({ prominent = false }: { prominent?: boolean }) {
   const dAppKit = useDAppKit();
@@ -24,6 +25,10 @@ export default function WalletBar({ prominent = false }: { prominent?: boolean }
   const [secret, setSecret] = useState('');
   const [revealed, setRevealed] = useState(false);
   const [copied, setCopied] = useState('');
+  const networkRef = useRef<HTMLDivElement>(null);
+  const accountRef = useRef<HTMLDivElement>(null);
+  useDismiss(networkRef, networkOpen, () => setNetworkOpen(false));
+  useDismiss(accountRef, open, () => setOpen(false));
 
   const walletName = connection.wallet?.name ?? 'Wallet';
   const method = session.address
@@ -50,10 +55,11 @@ export default function WalletBar({ prominent = false }: { prominent?: boolean }
 
   return (
     <div className="flex w-full flex-col gap-2 md:w-auto md:flex-row md:items-center md:justify-end">
-      <div className="relative w-full md:w-auto">
+      <div ref={networkRef} className="relative w-full md:w-auto">
         <button
           type="button"
           aria-label="Network"
+          aria-haspopup="menu"
           aria-expanded={networkOpen}
           onClick={() => {
             setOpen(false);
@@ -92,7 +98,7 @@ export default function WalletBar({ prominent = false }: { prominent?: boolean }
         onOpen={() => { setNetworkOpen(false); setOpen(false); }}
       />
 
-      <div className="relative w-full md:w-auto">
+      <div ref={accountRef} className="relative w-full md:w-auto">
         {method ? (
           <div className={`flex h-11 overflow-hidden rounded-full text-[13px] md:h-9 ${prominent ? '' : 'bg-white/10 text-white'}`} style={prominent ? { background: 'var(--color-accent)', color: 'var(--color-accent-ink)' } : undefined}>
             <button
@@ -165,7 +171,7 @@ export default function WalletBar({ prominent = false }: { prominent?: boolean }
                         </button>
                       </>
                     )}
-                    <a className="mt-3 inline-block underline" href={`https://faucet.sui.io/?address=${session.address}`} target="_blank" rel="noreferrer">
+                    <a className="mt-3 block w-fit underline underline-offset-2" href={`https://faucet.sui.io/?address=${session.address}`} target="_blank" rel="noreferrer">
                       Request testnet SUI
                     </a>
                   </div>

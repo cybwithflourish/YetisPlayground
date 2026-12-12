@@ -2,7 +2,7 @@
 
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useCurrentAccount, useDAppKit } from '@mysten/dapp-kit-react';
 import { requestBalanceRefresh } from '@/lib/balance-refresh';
 import { explorerTxUrl } from '@/lib/deploy';
@@ -10,6 +10,7 @@ import { formatMist, formatWait } from '@/lib/faucet';
 import { shortAddress } from '@/lib/packages';
 import { useSessionSigner } from './SessionSigner';
 import { useActiveNetwork } from './useActiveNetwork';
+import { useDismiss } from './useDismiss';
 
 interface FaucetStatus {
   enabled: boolean;
@@ -30,6 +31,8 @@ export default function GetSui({ dismissed = false, onOpen }: { dismissed?: bool
   const session = useSessionSigner();
   const recipient = session.address ?? account?.address ?? null;
   const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useDismiss(rootRef, open, () => setOpen(false));
   const [status, setStatus] = useState<FaucetStatus | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [requesting, setRequesting] = useState(false);
@@ -101,7 +104,7 @@ export default function GetSui({ dismissed = false, onOpen }: { dismissed?: bool
   };
 
   return (
-    <div className="relative">
+    <div ref={rootRef} className="relative">
       <button
         type="button"
         onClick={() => setOpen((value) => {

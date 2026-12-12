@@ -2,7 +2,7 @@
 
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 
@@ -20,6 +20,7 @@ import { createProject, createProjectFromFiles, duplicateProject, loadProjects, 
 import { templates } from '@/lib/templates';
 import { tutorials } from '@/lib/tutorials';
 import type { FileMap, Project } from '@/lib/types';
+import Modal from '@/components/Modal';
 import TopBar from '@/components/TopBar';
 
 type Picker =
@@ -36,21 +37,11 @@ export default function HomeScreen() {
   const [pendingRemove, setPendingRemove] = useState<Project | null>(null);
   const [renaming, setRenaming] = useState<Project | null>(null);
   const [nameDraft, setNameDraft] = useState('');
-  const cancelRemoveRef = useRef<HTMLButtonElement>(null);
+  const [renameError, setRenameError] = useState('');
 
   useEffect(() => {
     setProjects(loadProjects());
   }, []);
-
-  useEffect(() => {
-    if (!pendingRemove) return;
-    cancelRemoveRef.current?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setPendingRemove(null);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [pendingRemove]);
 
   const openProject = (project: Project) => {
     const next = mergeProject(loadProjects(), { ...project, lastEdited: Date.now() });
@@ -84,9 +75,10 @@ export default function HomeScreen() {
     if (!renaming) return;
     const nextProject = withProjectName(renaming, nameDraft);
     if (typeof nextProject === 'string') {
-      setError(nextProject);
+      setRenameError(nextProject);
       return;
     }
+    setRenameError('');
     const next = mergeProject(loadProjects(), nextProject);
     saveProjects(next);
     setProjects(next);
@@ -322,7 +314,7 @@ export default function HomeScreen() {
                     </span>
                   </button>
                   <div className="flex gap-1 px-3 pb-3 sm:items-center sm:px-2 sm:pb-0">
-                    <button type="button" title="Rename project" onClick={() => { setRenaming(project); setNameDraft(project.name); }} className="h-11 rounded-full px-3 text-[13px] hover:bg-[var(--color-surface-2)] sm:h-9" style={{ color: 'var(--color-ink-subtle)' }}>Rename</button>
+                    <button type="button" title="Rename project" onClick={() => { setRenaming(project); setNameDraft(project.name); setRenameError(''); }} className="h-11 rounded-full px-3 text-[13px] hover:bg-[var(--color-surface-2)] sm:h-9" style={{ color: 'var(--color-ink-subtle)' }}>Rename</button>
                     <button type="button" title="Duplicate project" onClick={() => duplicate(project)} className="h-11 rounded-full px-3 text-[13px] hover:bg-[var(--color-surface-2)] sm:h-9" style={{ color: 'var(--color-ink-subtle)' }}>Duplicate</button>
                     <button type="button" title="Remove project" onClick={() => setPendingRemove(project)} className="h-11 rounded-full px-3 text-[13px] hover:bg-[var(--color-surface-2)] sm:h-9" style={{ color: 'var(--color-ink-subtle)' }}>Remove</button>
                   </div>
@@ -334,62 +326,45 @@ export default function HomeScreen() {
       </main>
 
       {renaming && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center px-4" style={{ background: 'rgb(0 0 0 / 0.45)' }} onClick={() => setRenaming(null)}>
-          <form
-            className="glass w-full max-w-sm rounded-[20px] p-5"
-            onClick={(event) => event.stopPropagation()}
-            onSubmit={(event) => { event.preventDefault(); commitRename(); }}
-          >
-            <h2 className="display text-[24px]">Rename project</h2>
-            <input aria-label="Project name" value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} className="mt-4 h-11 w-full rounded-xl border px-3" style={{ background: 'var(--color-surface)', borderColor: 'var(--color-hairline)', color: 'var(--color-ink-strong)' }} />
+        <Modal onClose={() => setRenaming(null)} labelledBy="rename-project-title">
+          <form onSubmit={(event) => { event.preventDefault(); commitRename(); }}>
+            <h2 id="rename-project-title" className="display text-[24px]">Rename project</h2>
+            <label htmlFor="rename-project-input" className="mt-4 block text-[12px] font-medium" style={{ color: 'var(--color-ink-subtle)' }}>Project name</label>
+            <input
+              id="rename-project-input"
+              data-autofocus
+              aria-label="Project name"
+              value={nameDraft}
+              onChange={(event) => { setNameDraft(event.target.value); setRenameError(''); }}
+              aria-invalid={renameError ? true : undefined}
+              className="dialog-field mt-1.5 h-11 w-full rounded-xl px-3 text-[15px]"
+            />
+            {renameError && <p role="alert" className="mt-2 text-[13px]" style={{ color: 'var(--color-danger)' }}>{renameError}</p>}
             <div className="mt-5 flex justify-end gap-2">
-              <button type="button" onClick={() => setRenaming(null)} className="h-11 rounded-full px-3.5 text-[13px] md:h-9" style={{ background: 'var(--color-surface-2)' }}>Cancel</button>
-              <button type="submit" className="h-11 rounded-full px-3.5 text-[13px] font-semibold md:h-9" style={{ background: 'var(--color-ink-strong)', color: 'var(--color-canvas)' }}>Save</button>
+              <button type="button" onClick={() => setRenaming(null)} className="dialog-btn h-11 rounded-full px-4 text-[13px] font-medium sm:h-10">Cancel</button>
+              <button type="submit" disabled={!nameDraft.trim()} className="dialog-btn-primary h-11 rounded-full px-4 text-[13px] font-semibold disabled:opacity-50 sm:h-10">Save</button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
 
       {pendingRemove && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center px-4"
-          style={{ background: 'rgb(0 0 0 / 0.45)' }}
-          onClick={() => setPendingRemove(null)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="remove-project-title"
-            className="glass w-full max-w-sm rounded-[20px] p-5"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <h2 id="remove-project-title" className="display text-[24px]">
-              Remove {pendingRemove.name} from this browser?
-            </h2>
-            <p className="mt-2 text-[14px] leading-relaxed" style={{ color: 'var(--color-ink)' }}>
-              This deletes the saved copy. The repository stays where it is.
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                ref={cancelRemoveRef}
-                type="button"
-                onClick={() => setPendingRemove(null)}
-                className="h-9 rounded-full px-3.5 text-[13px]"
-                style={{ background: 'var(--color-surface-2)', color: 'var(--color-ink-strong)' }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={confirmRemove}
-                className="h-9 rounded-full px-3.5 text-[13px] font-semibold"
-                style={{ background: 'var(--color-ink-strong)', color: 'var(--color-canvas)' }}
-              >
-                Remove
-              </button>
-            </div>
+        <Modal onClose={() => setPendingRemove(null)} labelledBy="remove-project-title">
+          <h2 id="remove-project-title" className="display text-[24px] break-words">
+            Remove {pendingRemove.name} from this browser?
+          </h2>
+          <p className="mt-3 text-[14px] leading-relaxed" style={{ color: 'var(--color-ink)' }}>
+            This deletes the saved copy. The repository stays where it is.
+          </p>
+          <div className="mt-5 flex justify-end gap-2">
+            <button data-autofocus type="button" onClick={() => setPendingRemove(null)} className="dialog-btn h-11 rounded-full px-4 text-[13px] font-medium sm:h-10">
+              Cancel
+            </button>
+            <button type="button" onClick={confirmRemove} className="dialog-btn-danger h-11 rounded-full px-4 text-[13px] font-semibold sm:h-10">
+              Remove
+            </button>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

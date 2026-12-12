@@ -2,7 +2,8 @@
 
 'use client';
 
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { useDismiss } from './useDismiss';
 
 export const THEME_STORAGE = 'yeti-playground-theme';
 export type ThemeChoice = 'system' | 'light' | 'dark';
@@ -64,9 +65,11 @@ const OPTIONS: { id: ThemeChoice; label: string; title: string }[] = [
 export function ThemeToggle() {
   const { choice, setTheme } = useTheme();
   const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useDismiss(rootRef, open, () => setOpen(false));
 
   return (
-    <div className="relative">
+    <div ref={rootRef} className="relative">
       <button
         type="button"
         aria-label="Appearance: Light, Dark, or Auto"

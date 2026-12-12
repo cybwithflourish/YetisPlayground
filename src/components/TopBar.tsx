@@ -24,6 +24,15 @@ export default function TopBar({
     return () => media.removeEventListener('change', close);
   }, []);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !document.querySelector('[role="dialog"][aria-modal="true"]')) setOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
   return (
     <div className="px-3 pt-3 sm:px-4">
       <div className="topbar glass-bar relative w-full rounded-[22px] px-3 py-2 sm:px-4" style={{ colorScheme: 'dark' }}>
