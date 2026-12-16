@@ -131,7 +131,8 @@ export default function HomeScreen() {
     setPicker(null);
     try {
       const raw: FileMap = {};
-      for (const file of list) {
+      // Copy the list first: the input is cleared right after this starts, which empties a live FileList.
+      for (const file of Array.from(list)) {
         const path = file.webkitRelativePath || file.name;
         if (ignoredImportPath(path) || file.size > 500_000) continue;
         raw[path] = await file.text();

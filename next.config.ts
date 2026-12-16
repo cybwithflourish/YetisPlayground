@@ -4,8 +4,21 @@ import { execFileSync } from "node:child_process";
 import type { NextConfig } from "next";
 
 execFileSync(process.execPath, ["scripts/patch-sui-move-builder.mjs"], { stdio: "inherit" });
+execFileSync(process.execPath, ["scripts/build-preview-runtime.mjs"], { stdio: "inherit" });
 
 const nextConfig: NextConfig = {
+  // The full-stack preview runs in a sandboxed iframe with an opaque origin, so its runtime modules need CORS.
+  async headers() {
+    return [
+      {
+        source: "/yp-runtime/:path*",
+        headers: [
+          { key: "Access-Control-Allow-Origin", value: "*" },
+          { key: "Cache-Control", value: "public, max-age=3600" },
+        ],
+      },
+    ];
+  },
   turbopack: {
     rules: {
       "*.css": {

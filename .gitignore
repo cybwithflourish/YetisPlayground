@@ -9,3 +9,5 @@ node_modules
 .claude
 .agents
 .llms
+# Built by scripts/build-preview-runtime.mjs
+public/yp-runtime

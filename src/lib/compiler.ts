@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { moveOnlyFiles } from './fullstack';
 import { ensureFramework, isImplicitFrameworkError, pinFrameworkRev, withImplicitFramework } from './framework';
 import { mvrDependencies, resolveMvrPackage, withMvrAddresses, withMvrGitSources, type MvrGitSource } from './mvr';
 import { filesForNetwork, normalizeDependencyId, rootGitFromOrigin } from './packages';
@@ -12,7 +13,8 @@ export async function prepareBuildFiles(
   options?: { network?: NetworkName },
 ): Promise<{ files: FileMap; notes: string[] }> {
   const network = options?.network ?? 'testnet';
-  const prepared = filesForNetwork(files, network);
+  // Frontend, API route and TS test files never go to the Move compiler.
+  const prepared = filesForNetwork(moveOnlyFiles(files), network);
   const framework = ensureFramework(prepared.files);
   const pinned = pinFrameworkRev(framework.files, network);
   const resolved = await assignExternalAddresses(pinned.files, network);

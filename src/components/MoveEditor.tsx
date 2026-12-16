@@ -4,6 +4,8 @@
 
 import { useEffect, useLayoutEffect, useState } from 'react';
 import Editor, { type Monaco, type OnMount } from '@monaco-editor/react';
+import EditorWatermark, { EDITOR_SURFACE, editorThemeColors } from '@/components/EditorWatermark';
+import { editorLanguage } from '@/lib/fullstack';
 import { registerMove } from '@/lib/move-language';
 import type { MoveDiagnostic } from '@/lib/move-diagnostics';
 
@@ -18,22 +20,49 @@ function paintEditorTheme(monaco: Monaco) {
     base: 'vs-dark',
     inherit: true,
     rules: [],
-    colors: { 'editor.background': '#16161A' },
+    colors: editorThemeColors(true),
   });
   monaco.editor.defineTheme('yeti-light', {
     base: 'vs',
     inherit: true,
     rules: [],
-    colors: { 'editor.background': '#F7F7F4' },
+    colors: editorThemeColors(false),
   });
   const name = pageIsDark() ? 'yeti-dark' : 'yeti-light';
   monaco.editor.setTheme(name);
   return name;
 }
 
+interface TsDefaults {
+  setDiagnosticsOptions?: (options: { noSemanticValidation: boolean; noSyntaxValidation: boolean }) => void;
+  setCompilerOptions?: (options: Record<string, unknown>) => void;
+}
+
+/** Frontend, API and test files get TypeScript colouring and syntax checks. Imports resolve in the browser runtime, not here. */
+export function prepareTypeScript(monaco: Monaco) {
+  const holder = monaco as unknown as { typescript?: { typescriptDefaults?: TsDefaults }; languages: { typescript?: { typescriptDefaults?: TsDefaults } } };
+  const defaults = holder.typescript?.typescriptDefaults ?? holder.languages.typescript?.typescriptDefaults;
+  defaults?.setDiagnosticsOptions?.({ noSemanticValidation: true, noSyntaxValidation: false });
+  defaults?.setCompilerOptions?.({ jsx: 4, target: 99, module: 99, allowNonTsExtensions: true, allowJs: true });
+}
+
 function prepareEditor(monaco: Monaco) {
   registerMove(monaco);
+  prepareTypeScript(monaco);
   paintEditorTheme(monaco);
+}
+
+/** The minimap shows on tablets and desktops, not on phones. */
+export function useMinimap() {
+  const [show, setShow] = useState(false);
+  useLayoutEffect(() => {
+    const media = window.matchMedia('(min-width: 768px)');
+    const apply = () => setShow(media.matches);
+    apply();
+    media.addEventListener('change', apply);
+    return () => media.removeEventListener('change', apply);
+  }, []);
+  return show;
 }
 
 interface MoveEditorProps {
@@ -47,6 +76,7 @@ interface MoveEditorProps {
 export default function MoveEditor({ path, value, onChange, diagnostics, reveal }: MoveEditorProps) {
   const [api, setApi] = useState<{ monaco: Monaco; editor: EditorInstance } | null>(null);
   const [dark, setDark] = useState(false);
+  const minimap = useMinimap();
 
   useLayoutEffect(() => {
     const read = () => setDark(pageIsDark());
@@ -132,10 +162,13 @@ export default function MoveEditor({ path, value, onChange, diagnostics, reveal 
   }, [api, path]);
 
   return (
+    <div className="relative h-full w-full" style={{ background: dark ? EDITOR_SURFACE.dark : EDITOR_SURFACE.light }}>
+    <EditorWatermark dark={dark} />
+    <div className="relative z-[1] h-full w-full">
     <Editor
       height="100%"
       path={path}
-      language="move"
+      language={editorLanguage(path)}
       beforeMount={prepareEditor}
       onMount={(editor, monaco) => {
         paintEditorTheme(monaco);
@@ -146,7 +179,7 @@ export default function MoveEditor({ path, value, onChange, diagnostics, reveal 
       keepCurrentModel
       theme={dark ? 'yeti-dark' : 'yeti-light'}
       options={{
-        minimap: { enabled: false },
+        minimap: { enabled: minimap, renderCharacters: false, maxColumn: 80, showSlider: 'always' },
         fontSize: 13,
         fontFamily: 'var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace',
         wordWrap: 'on',
@@ -159,5 +192,7 @@ export default function MoveEditor({ path, value, onChange, diagnostics, reveal 
         scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8 },
       }}
     />
+    </div>
+    </div>
   );
 }

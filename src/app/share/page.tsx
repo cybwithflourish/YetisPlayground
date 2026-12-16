@@ -7,6 +7,8 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import Editor, { type Monaco, type OnMount } from '@monaco-editor/react';
+import EditorWatermark, { EDITOR_SURFACE, editorThemeColors, usePageDark } from '@/components/EditorWatermark';
+import { prepareTypeScript, useMinimap } from '@/components/MoveEditor';
 import TopBar from '@/components/TopBar';
 import { preferredSourceFile } from '@/lib/editor-layout';
 import { registerMove } from '@/lib/move-language';
@@ -24,13 +26,13 @@ function paintEditorTheme(monaco: Monaco) {
     base: 'vs-dark',
     inherit: true,
     rules: [],
-    colors: { 'editor.background': '#16161A' },
+    colors: editorThemeColors(true),
   });
   monaco.editor.defineTheme('yeti-light', {
     base: 'vs',
     inherit: true,
     rules: [],
-    colors: { 'editor.background': '#F7F7F4' },
+    colors: editorThemeColors(false),
   });
   monaco.editor.setTheme(pageIsDark() ? 'yeti-dark' : 'yeti-light');
 }
@@ -40,6 +42,10 @@ function languageOf(path: string): string {
   if (path.endsWith('.toml')) return 'ini';
   if (path.endsWith('.json')) return 'json';
   if (path.endsWith('.md')) return 'markdown';
+  if (/\.tsx?$/.test(path)) return 'typescript';
+  if (/\.(jsx?|mjs|cjs)$/.test(path)) return 'javascript';
+  if (path.endsWith('.html')) return 'html';
+  if (path.endsWith('.css')) return 'css';
   return 'plaintext';
 }
 
@@ -74,6 +80,8 @@ export default function SharePage() {
   const [filesOpen, setFilesOpen] = useState(true);
   const [api, setApi] = useState<{ monaco: Monaco; editor: Parameters<OnMount>[0] } | null>(null);
   const timers = useRef<number[]>([]);
+  const dark = usePageDark();
+  const minimap = useMinimap();
 
   useEffect(() => {
     const token = window.location.hash.replace(/^#/, '');
@@ -242,7 +250,7 @@ export default function SharePage() {
                               }}
                             >
                               <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] text-[8px] font-bold" style={{ background: path.endsWith('.move') ? 'color-mix(in srgb, var(--color-accent) 22%, transparent)' : 'var(--color-surface-2)', color: path.endsWith('.move') ? 'var(--color-accent-soft)' : 'var(--color-ink-subtle)' }}>
-                                {path.endsWith('.move') ? 'M' : path.endsWith('.toml') ? 'T' : '·'}
+                                {path.endsWith('.move') ? 'M' : path.endsWith('.toml') ? 'T' : /\.(tsx?|jsx?)$/.test(path) ? 'TS' : '·'}
                               </span>
                               <span className="truncate" style={{ fontFamily: 'var(--font-mono)' }}>{fileName(path)}</span>
                               <span className="ml-auto shrink-0 text-[11px] tabular-nums" style={{ color: 'var(--color-ink-subtle)' }}>{countLines(payload.files[path])}</span>
@@ -266,12 +274,14 @@ export default function SharePage() {
                   {fileNote}
                 </button>
               </div>
-              <div className="min-h-0 flex-1">
+              <div className="relative min-h-0 flex-1" style={{ background: dark ? EDITOR_SURFACE.dark : EDITOR_SURFACE.light }}>
+                <EditorWatermark dark={dark} />
+                <div className="relative z-[1] h-full">
                 <Editor
                   height="100%"
                   path={`share/${selected}`}
                   language={languageOf(selected)}
-                  beforeMount={(monaco) => { registerMove(monaco); paintEditorTheme(monaco); }}
+                  beforeMount={(monaco) => { registerMove(monaco); prepareTypeScript(monaco); paintEditorTheme(monaco); }}
                   onMount={(editor, monaco) => { paintEditorTheme(monaco); setApi({ editor, monaco }); }}
                   value={current}
                   theme="yeti-dark"
@@ -279,7 +289,7 @@ export default function SharePage() {
                   options={{
                     readOnly: true,
                     domReadOnly: true,
-                    minimap: { enabled: false },
+                    minimap: { enabled: minimap, renderCharacters: false, maxColumn: 80, showSlider: 'always' },
                     fontSize: 13,
                     fontFamily: 'var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace',
                     wordWrap: 'on',
@@ -291,6 +301,7 @@ export default function SharePage() {
                     scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8 },
                   }}
                 />
+                </div>
               </div>
             </section>
           </div>

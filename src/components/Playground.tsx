@@ -11,6 +11,7 @@ import EditorGrid from '@/components/EditorGrid';
 import FileTree from '@/components/FileTree';
 import InteractPanel from '@/components/InteractPanel';
 import Modal from '@/components/Modal';
+import PreviewPane from '@/components/PreviewPane';
 import RepoAvatar from '@/components/RepoAvatar';
 import Sash from '@/components/Sash';
 import TopBar from '@/components/TopBar';
@@ -23,7 +24,9 @@ import { activateTab, closeTab, moveTab, openFile, paneFile, placeTab, preferred
 import { diagnosticLocation, parseMoveDiagnostics, type MoveDiagnostic } from '@/lib/move-diagnostics';
 import { buildPublishTransaction, explorerObjectUrl, explorerTxUrl, readDeployOutcome } from '@/lib/deploy';
 import { readDeployments, rememberDeployment, saveDeployments } from '@/lib/deployments';
-import { readExecution } from '@/lib/interact';
+import { packageModules, readExecution } from '@/lib/interact';
+import { RPC_URLS, apiRouteFiles, frontendEntry, generateBindings, namedObjects, readStoredEnv, summarizeTsTests, tsTestFiles, writeStoredEnv, type FullStackEnv } from '@/lib/fullstack';
+import { Transaction } from '@mysten/sui/transactions';
 import { findMoveTests, localTestCommand } from '@/lib/move-tests';
 import { runMoveTests } from '@/lib/move-runner';
 import { shortAddress } from '@/lib/packages';
@@ -44,6 +47,12 @@ const OUTPUT_DEFAULT = 192;
 const GUIDE_KEY = 'yeti-playground-guide-w';
 const GUIDE_DEFAULT = 340;
 const INTERACT_DEFAULT = 420;
+const PREVIEW_DEFAULT = 440;
+
+/** Projects with a frontend, API routes, TS tests or generated bindings get bindings and an env after deploy. */
+function usesScripts(files: FileMap): boolean {
+  return Boolean(frontendEntry(files)) || apiRouteFiles(files).length > 0 || tsTestFiles(files).length > 0 || Object.keys(files).some((path) => path.startsWith('generated/'));
+}
 
 const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
 
@@ -105,6 +114,11 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
   const [guideMode, setGuideMode] = useState<'dock' | 'float' | 'sheet'>('dock');
   const [pendingDelete, setPendingDelete] = useState<{ path: string; folder: boolean } | null>(null);
   const [skipDeletePrompt, setSkipDeletePrompt] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewDock, setPreviewDock] = useState(true);
+  const [previewWidth, setPreviewWidth] = useState(PREVIEW_DEFAULT);
+  const [envVersion, setEnvVersion] = useState(0);
+  const previewWidthRef = useRef(PREVIEW_DEFAULT);
   const frameRef = useRef<HTMLDivElement>(null);
   const columnRef = useRef<HTMLDivElement>(null);
   const filesWidthRef = useRef(FILES_DEFAULT);
@@ -206,6 +220,21 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
       phone.removeEventListener('change', apply);
     };
   }, []);
+
+  useEffect(() => {
+    const dock = window.matchMedia('(min-width: 1100px)');
+    const apply = () => setPreviewDock(dock.matches);
+    apply();
+    dock.addEventListener('change', apply);
+    return () => dock.removeEventListener('change', apply);
+  }, []);
+
+  const resizePreview = (delta: number) => {
+    const max = Math.max(360, (frameRef.current?.clientWidth ?? 1200) * 0.6);
+    const clamped = Math.min(max, Math.max(300, previewWidthRef.current - delta));
+    previewWidthRef.current = clamped;
+    setPreviewWidth(clamped);
+  };
 
   const resizeGuide = (delta: number) => {
     const max = Math.min(560, (frameRef.current?.clientWidth ?? 1200) * 0.4);
@@ -390,6 +419,23 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
 
   const handleBuild = async () => {
     if (!project) return;
+    const moveSources = Object.keys(project.files).filter((path) => path.endsWith('.move'));
+    if (moveSources.length > 0 && moveSources.every((path) => !project.files[path].trim())) {
+      const named = project.files['Move.toml']?.match(/\[addresses\]\s*\n\s*([A-Za-z_]\w*)\s*=/)?.[1] ?? 'my_package';
+      setBuilt(null);
+      setDiagnostics([]);
+      setLinks(null);
+      setOutputOpen(true);
+      setOutput([
+        `Nothing to build yet: ${moveSources.join(', ')} ${moveSources.length === 1 ? 'is' : 'are'} empty.`,
+        'Write a module, then Build. For example:',
+        '',
+        `module ${named}::${moveSources[0].split('/').pop()?.replace(/\.move$/, '') || 'main'} {`,
+        '    public fun hello(): u64 { 1 }',
+        '}',
+      ].join('\n'));
+      return;
+    }
     setBuilding(true);
     setLinks(null);
     setOutput(`Building for ${network}…`);
@@ -399,6 +445,73 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
     setDiagnostics(parseMoveDiagnostics(report));
     setOutput(report);
     setBuilding(false);
+  };
+
+  const activeSigner = () => session.address ?? account?.address ?? null;
+
+  const fullStackEnv = (projectId: string): FullStackEnv => {
+    const stored = typeof window === 'undefined' ? null : readStoredEnv(localStorage, projectId, network);
+    return {
+      network,
+      packageId: stored?.packageId ?? null,
+      objects: stored?.objects ?? {},
+      address: activeSigner(),
+      rpcUrl: RPC_URLS[network],
+    };
+  };
+
+  /** Signs for the preview or TS tests. The key stays in this page; the sandbox only sends a serialized transaction. */
+  const bridgeSign = async (txJson: string): Promise<{ digest: string }> => {
+    const sender = activeSigner();
+    if (!sender) throw new Error('Connect a wallet, create a burner, or import a key first.');
+    const transaction = Transaction.from(txJson);
+    transaction.setSender(sender);
+    const client = dAppKit.getClient(network);
+    const result = session.keypair
+      ? await client.signAndExecuteTransaction({ signer: session.keypair, transaction, include: { effects: true } })
+      : await dAppKit.signAndExecuteTransaction({ transaction, network });
+    const view = readExecution(result);
+    if (!view.ok || !view.digest) throw new Error(view.error ?? 'The transaction failed.');
+    try { await client.waitForTransaction({ digest: view.digest }); } catch { /* still executed */ }
+    requestBalanceRefresh();
+    return { digest: view.digest };
+  };
+
+  /** After a deploy or upgrade: remember created objects and write generated/<module>.ts from the package ABI. */
+  const refreshFullStack = async (packageId: string, digest?: string): Promise<string[]> => {
+    const current = projectRef.current;
+    if (!current) return [];
+    const client = dAppKit.getClient(network);
+    const notes: string[] = [];
+    let objects = readStoredEnv(localStorage, current.id, network)?.objects ?? {};
+    if (digest) {
+      try {
+        const full = await client.getTransaction({ digest, include: { effects: true, objectTypes: true } });
+        const named = namedObjects(readExecution(full).created);
+        if (Object.keys(named).length) objects = named;
+      } catch { /* keep the objects we had */ }
+    }
+    writeStoredEnv(localStorage, { projectId: current.id, network, packageId, objects });
+    for (const [name, id] of Object.entries(objects)) notes.push(`env.objects.${name} = ${id}`);
+    let modules: ReturnType<typeof packageModules> = [];
+    for (let attempt = 0; attempt < 4 && modules.length === 0; attempt += 1) {
+      try {
+        const response = await client.movePackageService.getPackage({ packageId, selector: { oneofKind: undefined } });
+        modules = packageModules(response.response.package);
+      } catch {
+        await new Promise((resolve) => window.setTimeout(resolve, 1500));
+      }
+    }
+    if (modules.length) {
+      const bindings = generateBindings(modules, { packageId, network });
+      const latest = projectRef.current ?? current;
+      remember({ ...latest, files: { ...latest.files, ...bindings }, lastEdited: Date.now() });
+      notes.push(`Generated ${Object.keys(bindings).join(', ')}`);
+    } else {
+      notes.push('Could not read the package ABI to generate bindings. Deploy again or reload.');
+    }
+    setEnvVersion((value) => value + 1);
+    return notes;
   };
 
   const handleDeploy = async () => {
@@ -459,7 +572,8 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
       const packageId = report.packageId ?? outcome.packageId;
       if (packageId) {
         setPublishedId(packageId);
-        setInteractOpen(true);
+        // A full-stack project with its preview open keeps the preview in view after deploy.
+        if (!previewOpen) setInteractOpen(true);
         const records = rememberDeployment(readDeployments(localStorage), {
           projectId: project.id,
           network,
@@ -472,12 +586,17 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
       }
       requestBalanceRefresh();
       setLinks({ digest: outcome.digest, packageId });
-      setOutput([
+      const deployedLines = [
         `Deployed to ${network}`,
         packageId ? `Package ${packageId}` : 'Package id was not in the effects',
         report.upgradeCapId ? `UpgradeCap ${report.upgradeCapId}` : 'UpgradeCap was not in the effects',
         `Digest ${outcome.digest}`,
-      ].join('\n'));
+      ];
+      setOutput(deployedLines.join('\n'));
+      if (packageId && usesScripts(project.files)) {
+        const notes = await refreshFullStack(packageId, outcome.digest);
+        setOutput([...deployedLines, ...notes].join('\n'));
+      }
     } catch (err) {
       setOutput(err instanceof Error ? err.message : String(err));
     } finally {
@@ -490,26 +609,53 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
   const handleTest = async () => {
     if (!project) return;
     const found = findMoveTests(project.files);
+    const tsFiles = tsTestFiles(project.files);
     setOutputOpen(true);
-    if (found.length === 0) {
+    if (found.length === 0 && tsFiles.length === 0) {
       setOutput(`No #[test] functions in this project.\nAdd one, or run \`${localTestCommand()}\` locally.`);
       return;
     }
     setTesting(true);
-    setOutput(`Running ${found.length} #[test] function${found.length === 1 ? '' : 's'}…`);
-    const raw = await runMoveTests(project.files, { network, origin: project.origin });
-    // The Move test runner colours its report with ANSI codes. The Output panel is plain text.
-    const result = 'error' in raw ? { ...raw, error: stripAnsi(raw.error) } : { ...raw, output: stripAnsi(raw.output) };
-    const listed = found.map((item) => `${item.module}::${item.name}`).join('\n');
-    if ('error' in result) {
-      setOutput([`Test runner: ${result.error}`, ...result.notes, listed, `Local command: ${localTestCommand()}`].filter(Boolean).join('\n'));
-    } else {
-      setOutput([
-        result.passed ? 'Tests passed' : 'Tests failed',
-        ...result.notes,
-        result.output,
-        `Local command: ${localTestCommand()}`,
-      ].filter(Boolean).join('\n'));
+    const sections: string[] = [];
+    if (found.length > 0) {
+      setOutput(`Running ${found.length} #[test] function${found.length === 1 ? '' : 's'}…`);
+      const raw = await runMoveTests(project.files, { network, origin: project.origin });
+      // The Move test runner colours its report with ANSI codes. The Output panel is plain text.
+      const result = 'error' in raw ? { ...raw, error: stripAnsi(raw.error) } : { ...raw, output: stripAnsi(raw.output) };
+      const listed = found.map((item) => `${item.module}::${item.name}`).join('\n');
+      if ('error' in result) {
+        sections.push([`Test runner: ${result.error}`, ...result.notes, listed, `Local command: ${localTestCommand()}`].filter(Boolean).join('\n'));
+      } else {
+        sections.push([
+          result.passed ? 'Tests passed' : 'Tests failed',
+          ...result.notes,
+          result.output,
+          `Local command: ${localTestCommand()}`,
+        ].filter(Boolean).join('\n'));
+      }
+      setOutput(sections.join('\n'));
+    }
+    if (tsFiles.length > 0) {
+      const env = fullStackEnv(project.id);
+      setOutput([...sections, `Running ${tsFiles.length} TS test file${tsFiles.length === 1 ? '' : 's'} on ${network}…`].join('\n\n'));
+      const logs: string[] = [];
+      try {
+        const runtime = await import('@/lib/fullstack-runtime');
+        const run = await runtime.runTsTests(project.files, env, async (txJson) => {
+          if (network === 'mainnet') throw new Error('TS tests only sign on testnet.');
+          return bridgeSign(txJson);
+        }, (text) => logs.push(text));
+        const summary = summarizeTsTests(run.results, run.error);
+        sections.push([
+          summary.ok ? 'TS tests passed' : 'TS tests failed',
+          env.packageId ? `Package ${env.packageId}` : 'No deployment for this project on this network yet. Deploy to test against it.',
+          ...logs.map((line) => `log: ${line}`),
+          ...summary.lines,
+        ].join('\n'));
+      } catch (error) {
+        sections.push(`TS tests could not start: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      setOutput(sections.join('\n\n'));
     }
     setTesting(false);
   };
@@ -615,6 +761,9 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
             : 'Publish this build.';
   const deployLabel = deploying ? 'Deploying…' : mainnetArmed ? 'Confirm mainnet deploy' : 'Deploy';
   const busy = building || deploying || testing;
+  const hasFrontend = Boolean(frontendEntry(project.files));
+  const previewEnv = hasFrontend && previewOpen ? fullStackEnv(project.id) : null;
+  const signerLabel = session.address ? `${session.kind === 'burner' ? 'Burner' : 'Imported key'} ${shortAddress(session.address)}` : account ? `Wallet ${shortAddress(account.address)}` : null;
 
   return (
     <div className="flex h-dvh flex-col pb-3" style={{ background: 'transparent', color: 'var(--color-ink)' }}>
@@ -626,10 +775,9 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
               <button type="submit" className="h-9 rounded-full bg-white/10 px-3 text-[13px] text-white">Save</button>
             </form>
           ) : (
-            <span className="flex min-w-0 max-w-[18rem] items-center gap-2">
+            <span className="flex min-h-9 min-w-0 max-w-[18rem] items-center gap-2">
               <button type="button" title="Rename project" onClick={() => { setNameDraft(project.name); setRenaming(true); }} className="truncate text-[13px] text-white/70">{project.name}</button>
               <RepoAvatar origin={project.origin} />
-              <button type="button" title="Duplicate project" aria-label="Duplicate project" onClick={duplicate} className="h-9 rounded-full bg-white/10 px-2 text-[13px] text-white">Copy</button>
             </span>
           )
         }
@@ -680,6 +828,9 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
         </button>
         <button type="button" onClick={() => { setGuideOpen((open) => !open); if (!guideOpen) setInteractOpen(false); }} aria-pressed={guideOpen} className="h-11 w-full rounded-full bg-white/10 px-3 text-[13px] text-white md:h-9 md:w-auto">Guide</button>
         <button type="button" onClick={() => { setInteractOpen((open) => !open); if (!interactOpen) setGuideOpen(false); }} aria-pressed={interactOpen} className="h-11 w-full rounded-full bg-white/10 px-3 text-[13px] text-white md:h-9 md:w-auto">Interact</button>
+        {hasFrontend && (
+          <button type="button" onClick={() => { setPreviewOpen((open) => !open); if (!previewOpen) setInteractOpen(false); }} aria-pressed={previewOpen} title="Run the frontend in a sandboxed live preview" className="h-11 w-full rounded-full bg-white/10 px-3 text-[13px] text-white md:h-9 md:w-auto">Preview</button>
+        )}
         <WalletBar />
       </TopBar>
 
@@ -852,6 +1003,26 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
             )}
           </div>
         </div>
+        {previewEnv && previewDock && (
+          <Sash axis="x" label="Resize preview" onMove={resizePreview} onReset={() => { previewWidthRef.current = PREVIEW_DEFAULT; setPreviewWidth(PREVIEW_DEFAULT); }} />
+        )}
+        {previewEnv && (
+          <aside
+            aria-label="Preview"
+            data-env-version={envVersion}
+            className={previewDock ? 'relative flex min-w-0 shrink-0 flex-col border-l' : 'slide-in-up absolute inset-0 z-30 flex flex-col overflow-hidden'}
+            style={{ width: previewDock ? previewWidth : undefined, background: previewDock ? 'var(--color-surface)' : 'linear-gradient(var(--color-surface), var(--color-surface)), var(--color-canvas)', borderColor: 'var(--color-hairline)' }}
+          >
+            <PreviewPane
+              files={project.files}
+              env={previewEnv}
+              signerLabel={signerLabel}
+              onSign={bridgeSign}
+              onClose={() => setPreviewOpen(false)}
+              variant={previewDock ? 'dock' : 'sheet'}
+            />
+          </aside>
+        )}
         {interactOpen && (
           <button type="button" aria-label="Hide interact" className="fade-in absolute inset-0 z-30 bg-black/40 md:hidden" onClick={() => setInteractOpen(false)} />
         )}
@@ -932,7 +1103,12 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
             canExpand={wide}
             onToggleExpand={() => setInteractWide((value) => !value)}
             onClose={() => setInteractOpen(false)}
-            onUpgraded={(id) => setPublishedId(id)}
+            onUpgraded={(id) => {
+              setPublishedId(id);
+              if (usesScripts(project.files)) {
+                void refreshFullStack(id).then((notes) => setOutput((text) => [text, `Upgraded package ${id}`, ...notes].join('\n')));
+              }
+            }}
           />
         </aside>
       </div>

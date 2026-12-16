@@ -264,6 +264,24 @@ summary:focus-visible,
 
 .wordmark-full { display: none; }
 .wordmark-short { display: inline; }
+/* The yeti icon sits on the text line, so the brand keeps the height the plain text had. */
+.wordmark-icon {
+  display: inline-block;
+  width: 1.3em;
+  height: 1.3em;
+  margin: -0.3em 0.22em -0.2em;
+  vertical-align: baseline;
+  object-fit: contain;
+  user-select: none;
+}
+/* Faint logo behind the code in every Monaco editor. pointer-events stay off so it never takes a click. */
+.editor-watermark-img {
+  width: min(56%, 520px);
+  height: auto;
+  opacity: 0.07;
+}
+.editor-watermark-img[data-dark='true'] { opacity: 0.055; }
+.wordmark-icon-solo { margin: -0.3em 0 -0.2em; width: 1.45em; height: 1.45em; }
 
 @container (min-width: 640px) {
   .wordmark-full { display: inline; }

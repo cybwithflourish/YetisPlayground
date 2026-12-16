@@ -1,6 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { fullStackTemplate } from './templates-fullstack';
+
 export const templates = {
+  blank: {
+    name: "Blank project",
+    files: {
+      "Move.toml": `[package]
+name = "blank"
+version = "0.0.1"
+edition = "2024"
+
+[addresses]
+blank = "0x0"
+
+[dependencies]
+Sui = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "framework/testnet" }`,
+      "sources/blank.move": "",
+    }
+  },
   helloWorld: {
     name: "Hello World",
     files: {
@@ -46,4 +64,5 @@ Sui = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-fram
 }`
     }
   },
+  fullStack: fullStackTemplate,
 };

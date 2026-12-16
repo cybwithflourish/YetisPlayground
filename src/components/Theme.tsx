@@ -47,11 +47,18 @@ export function useTheme() {
   return { choice, resolved, setTheme };
 }
 
+/** Brand mark. Wide: "Yeti's [icon] Playground". Narrow: the icon alone, in the space "yp." used. */
 export function Wordmark() {
   return (
-    <span className="font-semibold tracking-tight whitespace-nowrap">
-      <span className="wordmark-full">Yeti&apos;s Playground</span>
-      <span className="wordmark-short">yp.</span>
+    <span role="img" aria-label="Yeti's Playground" className="wordmark font-semibold tracking-tight whitespace-nowrap">
+      <span className="wordmark-full" aria-hidden="true">
+        Yeti&apos;s
+        <img src="/yp-icon-64.webp" alt="" width={64} height={64} className="wordmark-icon" draggable={false} />
+        Playground
+      </span>
+      <span className="wordmark-short" aria-hidden="true">
+        <img src="/yp-icon-64.webp" alt="" width={64} height={64} className="wordmark-icon wordmark-icon-solo" draggable={false} />
+      </span>
     </span>
   );
 }
