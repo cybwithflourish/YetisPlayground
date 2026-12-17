@@ -33,6 +33,15 @@ export default function TopBar({
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
 
+  // On phones the menu is an overlay. Any action inside it closes the menu, or the open panel would sit on
+  // top of what the action just opened (the guide sheet, a panel) and swallow the next taps.
+  const closeAfterAction = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!open) return;
+    const target = event.target as HTMLElement;
+    if (!target.closest('button, a') || target.closest('[data-keep-menu]')) return;
+    setOpen(false);
+  };
+
   return (
     <div className="px-3 pt-3 sm:px-4">
       <div className="topbar glass-bar relative w-full rounded-[22px] px-3 py-2 sm:px-4" style={{ colorScheme: 'dark' }}>
@@ -59,9 +68,9 @@ export default function TopBar({
               </svg>
             </button>
           </div>
-          <div className={`${open ? 'flex' : 'hidden'} absolute left-0 right-0 top-[calc(100%+0.5rem)] z-40 max-h-[70dvh] flex-col gap-3 overflow-auto rounded-[22px] p-3 md:static md:z-auto md:ml-auto md:flex md:max-h-none md:flex-row md:items-center md:gap-2 md:overflow-visible md:bg-transparent md:p-0`} style={open ? { background: '#1B1B1F', border: '1px solid rgb(255 255 255 / 0.12)' } : undefined}>
+          <div className={`${open ? 'flex' : 'hidden'} absolute left-0 right-0 top-[calc(100%+0.5rem)] z-40 max-h-[70dvh] flex-col gap-3 overflow-auto rounded-[22px] p-3 md:static md:z-auto md:ml-auto md:flex md:max-h-none md:flex-row md:items-center md:gap-2 md:overflow-visible md:bg-transparent md:p-0`} style={open ? { background: '#1B1B1F', border: '1px solid rgb(255 255 255 / 0.12)' } : undefined} onClick={closeAfterAction}>
             {children}
-            <ThemeToggle />
+            <div data-keep-menu className="contents"><ThemeToggle /></div>
             <div className="hidden items-center gap-2 md:flex">{primary}</div>
           </div>
         </div>

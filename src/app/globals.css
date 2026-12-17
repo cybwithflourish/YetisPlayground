@@ -336,12 +336,12 @@ summary:focus-visible,
 .fade-in { animation: yeti-fade 200ms ease-out; }
 
 .interact-drawer {
-  transition: transform 320ms cubic-bezier(0.2, 0.8, 0.2, 1), width 260ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 320ms ease;
+  transition: transform 280ms cubic-bezier(0.2, 0.8, 0.2, 1), width 240ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 280ms ease;
   will-change: transform;
 }
 
 .interact-drawer[data-resizing="true"] {
-  transition: transform 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: transform 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -352,3 +352,322 @@ summary:focus-visible,
   .dialog-surface { animation: none; }
   .interact-drawer { transition: none; }
 }
+
+
+/* ---------------------------------------------------------------------------
+   Git panel, import dialog and diff view. Semantic tokens only; status is never color alone
+   (every badge carries a letter and an accessible label). */
+:root {
+  --status-added-fill: #CAFACE;
+  --status-added-ink: #0E7A2F;
+  --status-modified-fill: #FFF1D6;
+  --status-modified-ink: #8A4B00;
+  --status-deleted-fill: #FFE8E6;
+  --status-deleted-ink: #B42318;
+  --status-info-fill: #E6F0FF;
+  --status-info-ink: #0058B0;
+  --diff-add-bg: rgb(21 176 66 / 0.12);
+  --diff-del-bg: rgb(217 45 32 / 0.1);
+  --control-border: #8A8A8A;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+:root[data-theme="dark"] {
+  --status-added-fill: rgb(21 176 66 / 0.18);
+  --status-added-ink: #7EE2A0;
+  --status-modified-fill: rgb(255 170 0 / 0.16);
+  --status-modified-ink: #FFC979;
+  --status-deleted-fill: rgb(240 80 70 / 0.18);
+  --status-deleted-ink: #FFA39B;
+  --status-info-fill: rgb(99 102 241 / 0.2);
+  --status-info-ink: #C7CBFF;
+  --diff-add-bg: rgb(21 176 66 / 0.16);
+  --diff-del-bg: rgb(240 80 70 / 0.14);
+  --control-border: #8C8C86;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --status-added-fill: rgb(21 176 66 / 0.18);
+    --status-added-ink: #7EE2A0;
+    --status-modified-fill: rgb(255 170 0 / 0.16);
+    --status-modified-ink: #FFC979;
+    --status-deleted-fill: rgb(240 80 70 / 0.18);
+    --status-deleted-ink: #FFA39B;
+    --status-info-fill: rgb(99 102 241 / 0.2);
+    --status-info-ink: #C7CBFF;
+    --diff-add-bg: rgb(21 176 66 / 0.16);
+    --diff-del-bg: rgb(240 80 70 / 0.14);
+    --control-border: #8C8C86;
+  }
+}
+
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.status-badge[data-status="added"] { background: var(--status-added-fill); color: var(--status-added-ink); }
+.status-badge[data-status="modified"] { background: var(--status-modified-fill); color: var(--status-modified-ink); }
+.status-badge[data-status="deleted"] { background: var(--status-deleted-fill); color: var(--status-deleted-ink); }
+.status-badge[data-status="info"] { background: var(--status-info-fill); color: var(--status-info-ink); }
+
+.tnum { font-variant-numeric: tabular-nums; }
+
+/* Underline tabs for dense app chrome (Files | Git). */
+.panel-tab {
+  position: relative;
+  height: 32px;
+  padding: 0 4px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-ink-subtle);
+}
+.panel-tab[aria-selected="true"] { color: var(--color-ink-strong); }
+.panel-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--color-ink-strong);
+}
+
+/* 32px controls on desktop, 44px on touch. */
+.ctl {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  transition: background-color 150ms var(--ease-standard), scale 160ms var(--ease-out);
+}
+@media (min-width: 768px) and (pointer: fine) { .ctl { min-height: 32px; } }
+.ctl:active:not(:disabled) { scale: 0.97; }
+.ctl:disabled, .ctl[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.ctl-primary { background: var(--color-accent); color: var(--color-accent-ink); }
+.ctl-secondary { background: transparent; color: var(--color-ink-strong); border: 1px solid var(--color-hairline); }
+.ctl-ghost { background: transparent; color: var(--color-ink); }
+@media (hover: hover) {
+  .ctl-primary:hover:not(:disabled) { filter: brightness(0.94); }
+  .ctl-secondary:hover:not(:disabled), .ctl-ghost:hover:not(:disabled) { background: var(--color-surface-2); }
+}
+
+.field {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--control-border);
+  background: var(--field-bg);
+  color: var(--color-ink-strong);
+  font-size: 16px;
+}
+@media (min-width: 768px) and (pointer: fine) { .field { min-height: 32px; font-size: 13px; } }
+textarea.field { padding: 8px 12px; min-height: 64px; resize: vertical; line-height: 20px; }
+.field:focus-visible, .field:focus { outline: 2px solid var(--color-accent); outline-offset: 0; }
+
+/* Radio cards in the import dialog. The whole card is the hit area. */
+.choice-card {
+  display: flex;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--dialog-line);
+  cursor: pointer;
+  transition: border-color 150ms var(--ease-standard), background-color 150ms var(--ease-standard);
+}
+.choice-card:has(input:checked) { border-color: var(--color-ink-strong); background: var(--color-surface-2); }
+.choice-card:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
+.choice-card:has(input:focus-visible) { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.choice-card input { accent-color: var(--color-accent); margin-top: 2px; width: 16px; height: 16px; flex: none; }
+
+.change-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+  text-align: left;
+  width: 100%;
+}
+@media (hover: hover) { .change-row:hover { background: var(--color-surface-2); } }
+
+.diff-table { font-family: var(--font-mono); font-size: 12px; line-height: 18px; width: 100%; border-collapse: collapse; }
+.diff-table td { padding: 0 8px; white-space: pre; vertical-align: top; }
+.diff-table td.num { width: 1%; text-align: right; color: var(--color-ink-subtle); user-select: none; font-variant-numeric: tabular-nums; }
+.diff-table tr[data-kind="add"] { background: var(--diff-add-bg); }
+.diff-table tr[data-kind="del"] { background: var(--diff-del-bg); }
+.diff-table td.sign { width: 1%; user-select: none; color: var(--color-ink-subtle); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ctl, .choice-card { transition: none; }
+  .ctl:active:not(:disabled) { scale: 1; }
+}
+
+
+/* ---------------------------------------------------------------------------
+   Guides: theory + practice. Hairlines over boxes, 10px radii, status with text. */
+.inline-code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-hairline);
+  overflow-wrap: anywhere;
+}
+
+.callout {
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--color-hairline);
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--color-ink);
+  background: var(--color-surface-2);
+}
+.callout[data-kind="note"] { background: var(--status-info-fill); color: var(--status-info-ink); border-color: transparent; }
+.callout[data-kind="warning"] { background: var(--status-modified-fill); color: var(--status-modified-ink); border-color: transparent; }
+.callout[data-kind="success"] { background: var(--status-added-fill); color: var(--status-added-ink); border-color: transparent; }
+.callout[data-kind="error"] { background: var(--status-deleted-fill); color: var(--status-deleted-ink); border-color: transparent; }
+
+.disclosure { border: 1px solid var(--color-hairline); border-radius: 10px; overflow: hidden; }
+.disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-ink-subtle);
+  list-style: none;
+}
+.disclosure > summary::-webkit-details-marker { display: none; }
+.disclosure > summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 150ms var(--ease-out);
+  flex: none;
+}
+.disclosure[open] > summary::before { transform: rotate(45deg); }
+@media (min-width: 768px) and (pointer: fine) { .disclosure > summary { min-height: 32px; } }
+
+.task-row { display: flex; align-items: flex-start; gap: 10px; min-height: 32px; padding: 4px 0; cursor: pointer; }
+.task-row input { accent-color: var(--color-accent); width: 16px; height: 16px; margin-top: 2px; flex: none; }
+.task-row input:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+
+.step-dot { height: 24px; position: relative; background: transparent; }
+.step-dot::before {
+  content: "";
+  position: absolute;
+  inset: 10px 0;
+  border-radius: 999px;
+  background: var(--color-hairline);
+  transition: background-color 150ms var(--ease-standard);
+}
+.step-dot[data-state="done"]::before { background: var(--color-accent); opacity: 0.55; }
+.step-dot[data-state="current"]::before { background: var(--color-accent); }
+
+.guide-row, .docs-link { transition: background-color 150ms var(--ease-standard); border-radius: 6px; }
+@media (hover: hover) {
+  .guide-row:hover, .docs-link:hover { background: var(--color-surface-2); }
+}
+
+/* Category pills on the home screen. Horizontal scroll on phones, never wraps off the edge. */
+.pill-row {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin: 0 -4px;
+  padding: 2px 4px;
+}
+.pill-row::-webkit-scrollbar { display: none; }
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--color-hairline);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-ink);
+  background: transparent;
+  white-space: nowrap;
+  transition: background-color 150ms var(--ease-standard), color 150ms var(--ease-standard), border-color 150ms var(--ease-standard);
+}
+@media (min-width: 768px) and (pointer: fine) { .pill { min-height: 32px; } }
+@media (hover: hover) { .pill:hover { background: var(--color-surface-2); } }
+.pill[aria-selected="true"] { background: var(--color-ink-strong); border-color: var(--color-ink-strong); color: var(--color-canvas); }
+.pill-count { font-size: 12px; opacity: 0.7; }
+
+.guide-card { display: flex; flex-direction: column; min-width: 0; transition: transform 180ms var(--ease-out), box-shadow 180ms var(--ease-out); }
+@media (hover: hover) { .guide-card:hover { transform: translateY(-1px); } }
+.concept-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--color-ink-subtle);
+  border: 1px solid var(--color-hairline);
+}
+
+/* Short-lived confirmation for actions like Apply checkpoint. Text carries the meaning, not color. */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 60;
+  max-width: min(480px, calc(100vw - 32px));
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 18px;
+  background: var(--color-ink-strong);
+  color: var(--color-canvas);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.25);
+  animation: yeti-fade 180ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pill, .guide-card, .step-dot::before, .disclosure > summary::before, .guide-row, .docs-link { transition: none; }
+  .guide-card:hover { transform: none; }
+  .toast { animation: none; }
+}
+
+/* Secondary actions on the home cards: outlined, so Create a project stays the one filled CTA. */
+.home-secondary {
+  background: transparent;
+  color: var(--color-ink-strong);
+  border: 1px solid var(--color-hairline);
+  transition: background-color 150ms var(--ease-standard);
+}
+@media (hover: hover) { .home-secondary:hover:not(:disabled) { background: var(--color-surface-2); } }

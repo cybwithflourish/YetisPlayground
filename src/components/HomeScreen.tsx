@@ -2,30 +2,36 @@
 
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 
 const WalletBar = dynamic(() => import('@/components/WalletBar'), { ssr: false });
-import { downloadGitHubPackage, scanGitHubRepo, type GitHubScan } from '@/lib/github';
+import { scanGitHubRepo, type GitHubScan, type ImportedRepo } from '@/lib/github';
+import { resolveGitHubClient, type GitHubClient } from '@/lib/github-client';
 import {
+  classifyRepo,
+  detectMovePackageDir,
   detectMovePackages,
   ignoredImportPath,
+  wholeRepoSkipReason,
   packageFiles,
   packageNameFromToml,
   stripSingleRoot,
   type PackageCandidate,
 } from '@/lib/packages';
-import { createProject, createProjectFromFiles, duplicateProject, loadProjects, mergeProject, removeProject, saveProjects, withProjectName } from '@/lib/storage';
+import { createProject, createProjectFromFiles, duplicateProject, initStorage, loadProjects, mergeProject, removeProject, saveProjects, withProjectName } from '@/lib/storage';
 import { templates } from '@/lib/templates';
-import { tutorials } from '@/lib/tutorials';
+import { GUIDE_CATEGORIES, tutorials, tutorialsIn, type GuideCategory } from '@/lib/tutorials';
+import { guideMeta } from '@/components/TutorialGuide';
 import type { FileMap, Project } from '@/lib/types';
+import ImportDialog from '@/components/ImportDialog';
+import NewProjectDialog, { type NewProjectChoice } from '@/components/NewProjectDialog';
 import Modal from '@/components/Modal';
 import TopBar from '@/components/TopBar';
+import { useDismiss } from '@/components/useDismiss';
 
-type Picker =
-  | { source: 'github'; scan: GitHubScan }
-  | { source: 'folder'; files: FileMap; packages: PackageCandidate[] };
+type Picker = { source: 'folder'; files: FileMap; packages: PackageCandidate[] };
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -34,13 +40,26 @@ export default function HomeScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [picker, setPicker] = useState<Picker | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [quickStartOpen, setQuickStartOpen] = useState(false);
+  const quickStartRef = useRef<HTMLDivElement | null>(null);
+  useDismiss(quickStartRef, quickStartOpen, () => setQuickStartOpen(false));
+  const templateKeys = Object.keys(templates) as (keyof typeof templates)[];
+  const [guideFilter, setGuideFilter] = useState<GuideCategory | 'all'>('all');
+  const [guidesExpanded, setGuidesExpanded] = useState(false);
+  const shownGuides = tutorialsIn(guideFilter);
+  const canExpandGuides = shownGuides.length > 6;
+  const visibleGuides = canExpandGuides && !guidesExpanded ? shownGuides.slice(0, 6) : shownGuides;
+  const [scan, setScan] = useState<{ scan: GitHubScan; client: GitHubClient } | null>(null);
   const [pendingRemove, setPendingRemove] = useState<Project | null>(null);
   const [renaming, setRenaming] = useState<Project | null>(null);
   const [nameDraft, setNameDraft] = useState('');
   const [renameError, setRenameError] = useState('');
 
   useEffect(() => {
-    setProjects(loadProjects());
+    let live = true;
+    void initStorage().then(() => { if (live) setProjects(loadProjects()); });
+    return () => { live = false; };
   }, []);
 
   const openProject = (project: Project) => {
@@ -48,6 +67,16 @@ export default function HomeScreen() {
     saveProjects(next);
     setProjects(next);
     router.push(`/p/${project.id}`);
+  };
+
+  const createFromStarter = ({ name, starter }: NewProjectChoice) => {
+    const made = starter.create(name);
+    setCreating(false);
+    openProject({
+      ...createProjectFromFiles(name, made.files, { kind: 'template' }),
+      workspace: made.workspace,
+      movePackageDir: made.movePackageDir,
+    });
   };
 
   const startTemplate = (key: keyof typeof templates) => {
@@ -90,11 +119,6 @@ export default function HomeScreen() {
     setBusy(true);
     setError('');
     try {
-      if (picker.source === 'github') {
-        const imported = await downloadGitHubPackage(picker.scan, dir);
-        openProject(createProjectFromFiles(imported.name, imported.files, imported.origin));
-        return;
-      }
       const files = packageFiles(picker.files, dir);
       const name = packageNameFromToml(files['Move.toml'] ?? '') ?? dir.split('/').pop() ?? 'Imported package';
       openProject(createProjectFromFiles(name, files, { kind: 'folder' }));
@@ -109,14 +133,10 @@ export default function HomeScreen() {
     setBusy(true);
     setError('');
     setPicker(null);
+    setScan(null);
     try {
-      const scan = await scanGitHubRepo(githubUrl);
-      if (scan.selectedDir !== undefined) {
-        const imported = await downloadGitHubPackage(scan, scan.selectedDir);
-        openProject(createProjectFromFiles(imported.name, imported.files, imported.origin));
-        return;
-      }
-      setPicker({ source: 'github', scan });
+      const { client } = await resolveGitHubClient();
+      setScan({ scan: await scanGitHubRepo(githubUrl, client), client });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -140,7 +160,16 @@ export default function HomeScreen() {
       const files = stripSingleRoot(raw);
       const packages = detectMovePackages(Object.keys(files));
       if (packages.length === 0) {
-        setError('No Move.toml was found in that folder.');
+        // No Move package: open the folder as a workspace, like a whole-repo GitHub import.
+        const kept: FileMap = {};
+        for (const [path, text] of Object.entries(files)) {
+          if (!wholeRepoSkipReason({ path, size: text.length })) kept[path] = text;
+        }
+        const manifests: Record<string, string> = {};
+        for (const path of Object.keys(kept)) if (path === 'package.json' || path.endsWith('/package.json')) manifests[path] = kept[path];
+        const kind = classifyRepo(Object.keys(kept), manifests).kind;
+        const name = list[0]?.webkitRelativePath?.split('/')[0] || 'Imported folder';
+        openProject({ ...createProjectFromFiles(name, kept, { kind: 'folder' }), workspace: kind, movePackageDir: detectMovePackageDir(Object.keys(kept)) });
         return;
       }
       if (packages.length === 1) {
@@ -158,7 +187,17 @@ export default function HomeScreen() {
     }
   };
 
-  const packageChoices = picker?.source === 'github' ? picker.scan.packages : picker?.packages ?? [];
+  const packageChoices = picker?.packages ?? [];
+
+  const finishImport = (imported: ImportedRepo) => {
+    setScan(null);
+    openProject({
+      ...createProjectFromFiles(imported.name, imported.files, imported.origin),
+      git: imported.git,
+      workspace: imported.workspace,
+      movePackageDir: imported.movePackageDir,
+    });
+  };
 
   const confirmRemove = () => {
     if (!pendingRemove) return;
@@ -177,31 +216,67 @@ export default function HomeScreen() {
       <main className="max-w-5xl mx-auto px-4 pt-10 pb-16 sm:px-6 sm:pt-14">
         <div className="flex flex-wrap gap-2">
           <span className="inline-flex h-6 items-center rounded-full bg-[#111110] px-2.5 text-[11px] font-medium uppercase tracking-wider text-white">Playground</span>
-          <span className="inline-flex h-6 items-center rounded-full px-2.5 text-[11px] font-medium uppercase tracking-wider text-white" style={{ background: 'var(--color-accent)' }}>Sui Move</span>
+          <span className="inline-flex h-6 items-center rounded-full px-2.5 text-[11px] font-medium uppercase tracking-wider text-white" style={{ background: 'var(--color-accent)' }}>Sui Stack</span>
         </div>
         <h1 className="display mt-5 max-w-3xl text-[2.4rem] sm:text-[3.5rem] lg:text-[4.5rem]">
-          Write the package.<br />Deploy the package.
+          Write it. Run it.<br />Ship it on Sui.
         </h1>
         <p className="mt-5 max-w-xl text-[17px] leading-relaxed" style={{ color: 'var(--color-ink)' }}>
-          A Sui Move package, built and deployed from the browser. Connect a wallet, or import a key, when you want to publish.
+          From a single Move module to a full-stack Sui dApp. Code, test, sync with GitHub, and deploy without leaving your browser.
         </p>
 
         <div className="mt-12 grid gap-4 md:grid-cols-3">
-          <section className="glass rounded-[20px] p-5">
+          <section className={`glass relative rounded-[20px] p-5 flex flex-col ${quickStartOpen ? 'z-30' : ''}`}>
             <p className="text-[12px] font-medium" style={{ color: 'var(--color-accent)' }}>01</p>
             <h2 className="display mt-3 text-[28px]">New project</h2>
-            <div className="mt-4 flex flex-col">
-              {(Object.keys(templates) as (keyof typeof templates)[]).map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => startTemplate(key)}
-                  className="border-t py-3 text-left text-[15px] hover:bg-[var(--color-surface-2)]"
-                  style={{ borderColor: 'var(--color-hairline)', color: 'var(--color-ink-strong)' }}
+            <p className="mt-3 text-[14px] leading-relaxed" style={{ color: 'var(--color-ink-subtle)' }}>
+              Move, Move + React, Next.js, Astro, Vite or a blank workspace.
+            </p>
+            <button
+              type="button"
+              onClick={() => setCreating(true)}
+              className="mt-4 inline-flex h-11 w-fit items-center rounded-[10px] px-4 text-[14px] font-medium md:mt-auto md:h-10"
+              style={{ background: 'var(--color-ink-strong)', color: 'var(--color-canvas)' }}
+            >
+              Create a project
+            </button>
+            <div ref={quickStartRef} className="relative mt-2">
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={quickStartOpen}
+                aria-controls="quick-start-menu"
+                onClick={() => setQuickStartOpen((open) => !open)}
+                className="home-secondary flex h-11 w-full items-center justify-between rounded-[10px] px-4 text-[14px] font-medium md:h-10"
+              >
+                <span>Quick start</span>
+                <span aria-hidden="true" className="text-[11px]" style={{ color: 'var(--color-ink-subtle)' }}>{quickStartOpen ? '▲' : '▼'}</span>
+              </button>
+              {quickStartOpen && (
+                <div
+                  id="quick-start-menu"
+                  role="menu"
+                  aria-label="Quick start templates"
+                  className="absolute left-0 right-0 top-full z-20 mt-1.5 overflow-hidden rounded-[12px] border p-1.5 shadow-lg"
+                  style={{ background: 'linear-gradient(var(--color-surface), var(--color-surface)), var(--color-canvas)', borderColor: 'var(--color-hairline)', backdropFilter: 'blur(22px) saturate(1.6)', WebkitBackdropFilter: 'blur(22px) saturate(1.6)' }}
                 >
-                  {templates[key].name}
-                </button>
-              ))}
+                  {templateKeys.map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setQuickStartOpen(false);
+                        startTemplate(key);
+                      }}
+                      className="flex min-h-11 w-full items-center rounded-[8px] px-3 text-left text-[14px] hover:bg-[var(--color-surface-2)] focus-visible:bg-[var(--color-surface-2)] md:min-h-10"
+                      style={{ color: 'var(--color-ink-strong)' }}
+                    >
+                      {templates[key].name}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </section>
 
@@ -209,9 +284,9 @@ export default function HomeScreen() {
             <p className="text-[12px] font-medium" style={{ color: 'var(--color-accent)' }}>02</p>
             <h2 className="display mt-3 text-[28px]">Import a folder</h2>
             <p className="mt-3 text-[14px] leading-relaxed" style={{ color: 'var(--color-ink-subtle)' }}>
-              Drop a package or a monorepo. If several Move.toml files are inside, you pick one.
+              A Move package, a monorepo or any codebase. Several Move.toml files ask which to open; none opens a workspace.
             </p>
-            <label className="mt-auto inline-flex h-10 w-fit items-center px-4 rounded-[10px] text-[14px] font-medium cursor-pointer" style={{ background: 'var(--color-ink-strong)', color: 'var(--color-canvas)' }}>
+            <label className="home-secondary mt-auto inline-flex h-11 w-fit items-center px-4 rounded-[10px] text-[14px] font-medium cursor-pointer focus-within:outline focus-within:outline-2 focus-within:outline-[var(--color-accent)] md:h-10">
               Choose folder
               <input
                 type="file"
@@ -230,7 +305,7 @@ export default function HomeScreen() {
             <p className="text-[12px] font-medium" style={{ color: 'var(--color-accent)' }}>03</p>
             <h2 className="display mt-3 text-[28px]">Import from GitHub</h2>
             <p className="mt-3 text-[14px] leading-relaxed" style={{ color: 'var(--color-ink-subtle)' }}>
-              A repo URL, or a folder URL. A monorepo asks which Move package to open.
+              Any repo or folder URL. Open just the Move contract, or the whole codebase, Sui or not.
             </p>
             <form className="mt-4 flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); void importGithub(); }}>
               <input
@@ -244,34 +319,73 @@ export default function HomeScreen() {
               <button
                 type="submit"
                 disabled={busy || !githubUrl.trim()}
-                className="h-10 rounded-[10px] text-[14px] font-semibold disabled:opacity-50"
-                style={{ background: 'var(--color-accent)', color: 'var(--color-accent-ink)' }}
+                title={!githubUrl.trim() ? 'Paste a GitHub URL first' : undefined}
+                className="home-secondary h-11 rounded-[10px] text-[14px] font-medium disabled:cursor-not-allowed disabled:opacity-50 md:h-10"
               >
-                {busy ? 'Looking…' : 'Find Move packages'}
+                {busy ? 'Scanning…' : 'Scan repository'}
               </button>
+              {!busy && !githubUrl.trim() && (
+                <p className="text-[12px]" style={{ color: 'var(--color-ink-subtle)' }}>Paste a repo URL to enable scanning.</p>
+              )}
             </form>
           </section>
         </div>
 
-        <section className="mt-12">
-          <h2 className="display text-[28px]">Tutorials</h2>
-          <p className="mt-2 max-w-xl text-[14px]" style={{ color: 'var(--color-ink-subtle)' }}>
-            Short paths through a package. Each one opens in the editor with a step guide.
-          </p>
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            {tutorials.map((tutorial, index) => (
+        <section className="mt-12" aria-labelledby="guides-title">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 id="guides-title" className="display text-[28px]">Guides</h2>
+              <p className="mt-2 max-w-xl text-[14px]" style={{ color: 'var(--color-ink-subtle)' }}>
+                Theory from docs.sui.io, then hands-on steps in the editor. Each guide opens as its own project.
+              </p>
+            </div>
+            <p className="text-[12px] tnum" style={{ color: 'var(--color-ink-subtle)' }}>Showing {visibleGuides.length} of {shownGuides.length} guides</p>
+          </div>
+          <div className="pill-row mt-4" role="tablist" aria-label="Guide categories">
+            {[{ id: 'all' as const, label: 'All' }, ...GUIDE_CATEGORIES].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={guideFilter === item.id}
+                onClick={() => { setGuideFilter(item.id); setGuidesExpanded(false); }}
+                className="pill"
+              >
+                {item.label}
+                <span className="pill-count tnum" aria-label={tutorialsIn(item.id).length + ' guides'}>{tutorialsIn(item.id).length}</span>
+              </button>
+            ))}
+          </div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3" role="tabpanel">
+            {visibleGuides.map((tutorial) => (
               <button
                 key={tutorial.id}
                 type="button"
                 onClick={() => startTutorial(tutorial.id)}
-                className="glass rounded-[20px] p-5 text-left"
+                className="guide-card glass rounded-[16px] p-4 text-left"
               >
-                <p className="text-[12px] font-medium" style={{ color: 'var(--color-accent)' }}>{String(index + 1).padStart(2, '0')}</p>
-                <h3 className="display mt-2 text-[24px]">{tutorial.title}</h3>
-                <p className="mt-2 text-[14px] leading-relaxed" style={{ color: 'var(--color-ink-subtle)' }}>{tutorial.summary}</p>
+                <span className="block text-[12px]" style={{ color: 'var(--color-ink-subtle)' }}>{guideMeta(tutorial)}</span>
+                <span className="mt-1 block text-[16px] font-medium leading-[22px]" style={{ color: 'var(--color-ink-strong)' }}>{tutorial.title}</span>
+                <span className="mt-1 block text-[14px] leading-5" style={{ color: 'var(--color-ink-subtle)' }}>{tutorial.summary}</span>
+                <span className="mt-3 flex flex-wrap gap-1">
+                  {tutorial.concepts.slice(0, 3).map((concept) => <span key={concept} className="concept-tag">{concept}</span>)}
+                </span>
               </button>
             ))}
           </div>
+          {canExpandGuides && (
+            <div className="mt-4 flex justify-center">
+              <button
+                type="button"
+                aria-expanded={guidesExpanded}
+                onClick={() => setGuidesExpanded((open) => !open)}
+                className="btn-secondary h-11 sm:h-9 rounded-[10px] px-4 text-[14px] font-medium border"
+                style={{ background: 'var(--color-surface)', color: 'var(--color-ink-strong)', borderColor: 'var(--color-hairline)' }}
+              >
+                {guidesExpanded ? 'Show fewer guides' : `Show all ${shownGuides.length} guides`}
+              </button>
+            </div>
+          )}
         </section>
 
         {error && <p className="mt-4 text-[14px]" style={{ color: 'var(--color-danger)' }}>{error}</p>}
@@ -347,6 +461,12 @@ export default function HomeScreen() {
             </div>
           </form>
         </Modal>
+      )}
+
+      {creating && <NewProjectDialog onCreate={createFromStarter} onClose={() => setCreating(false)} />}
+
+      {scan && (
+        <ImportDialog scan={scan.scan} client={scan.client} onImported={finishImport} onClose={() => setScan(null)} />
       )}
 
       {pendingRemove && (

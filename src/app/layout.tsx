@@ -25,10 +25,10 @@ const mono = Geist_Mono({
 export const metadata: Metadata = {
   metadataBase: new URL("https://yp.cybwithflourish.tech"),
   title: "Yeti's Playground",
-  description: "Edit, build, and deploy Sui Move packages in the browser.",
+  description: "Browser IDE for the Sui stack - Write, test, and ship Move contracts and Sui dApps straight from your browser.",
   openGraph: {
     title: "Yeti's Playground",
-    description: "Edit, build, and deploy Sui Move packages in the browser.",
+    description: "Browser IDE for the Sui stack - Write, test, and ship Move contracts and Sui dApps straight from your browser.",
     url: "https://yp.cybwithflourish.tech",
     siteName: "Yeti's Playground",
     type: "website",
@@ -42,7 +42,7 @@ export const metadata: Metadata = {
   twitter: {
     card: "summary_large_image",
     title: "Yeti's Playground",
-    description: "Edit, build, and deploy Sui Move packages in the browser.",
+    description: "Browser IDE for the Sui stack - Write, test, and ship Move contracts and Sui dApps straight from your browser.",
     images: ["/yetis-playground-horizontal-navy-text-3000w.png"],
   },
 };
