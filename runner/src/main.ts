@@ -5,6 +5,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import './style.css';
+import { readHandoff } from './handoff-store';
 import {
   RUNNER_PROTOCOL_VERSION,
   commandsFor,
@@ -41,6 +42,7 @@ const STATE_LABEL: Record<UiState, string> = {
 };
 
 let parentOrigin: string | null = null;
+let relayChannel: BroadcastChannel | null = null;
 let projectName = 'Project';
 let files: RunnerFileMap = {};
 let root: NodeRoot | null = null;
@@ -71,7 +73,26 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, 
 
 // ---------- messaging ----------
 
+function connectRelay() {
+  if (relayChannel || !session || typeof BroadcastChannel === 'undefined') return;
+  relayChannel = new BroadcastChannel('yp-runner:' + session);
+  relayChannel.addEventListener('message', (event: MessageEvent) => {
+    const data: unknown = event.data;
+    if (!isRunnerMessage(data) || data.session !== session) return;
+    if (data.type === 'yp:runner:file-update') {
+      void applyUpdate(data.upserts, data.deletes);
+    }
+  });
+}
+
 function post(message: RunnerMessage) {
+  if (relayChannel) {
+    try {
+      relayChannel.postMessage(message);
+    } catch {
+      // Channel closed.
+    }
+  }
   if (!window.opener || !parentOrigin) return;
   (window.opener as Window).postMessage(message, parentOrigin);
 }
@@ -470,11 +491,27 @@ window.addEventListener('beforeunload', () => {
   if (parentOrigin) post({ type: 'yp:runner:status', version: RUNNER_PROTOCOL_VERSION, session, state: 'stopped', detail: 'Runner tab closed.' });
 });
 
+async function bootSession() {
+  const handoff = await readHandoff(session);
+  if (handoff && isAllowedOrigin(handoff.parentOrigin, allowedOrigins)) {
+    parentOrigin = handoff.parentOrigin;
+    connectRelay();
+    loadProject(handoff.name, handoff.files, handoff.root);
+    return;
+  }
+  if (window.opener) {
+    connectRelay();
+    renderLoading();
+    announceReady();
+    return;
+  }
+  renderStandalone();
+}
+
 if (!window.crossOriginIsolated) {
   renderUnsupported();
-} else if (window.opener && /^[A-Za-z0-9_-]{8,128}$/.test(session)) {
-  renderLoading();
-  announceReady();
+} else if (/^[A-Za-z0-9_-]{8,128}$/.test(session)) {
+  void bootSession();
 } else {
   renderStandalone();
 }

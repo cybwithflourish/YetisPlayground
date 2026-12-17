@@ -8,7 +8,7 @@ import { useRouter } from 'next/navigation';
 
 const WalletBar = dynamic(() => import('@/components/WalletBar'), { ssr: false });
 import { scanGitHubRepo, type GitHubScan, type ImportedRepo } from '@/lib/github';
-import { resolveGitHubClient, type GitHubClient } from '@/lib/github-client';
+import { forgetToken, resolveGitHubClient, tokenUser, type GitHubClient, type GitHubSession, type GitHubUser } from '@/lib/github-client';
 import {
   classifyRepo,
   detectMovePackageDir,
@@ -25,6 +25,7 @@ import { templates } from '@/lib/templates';
 import { GUIDE_CATEGORIES, tutorials, tutorialsIn, type GuideCategory } from '@/lib/tutorials';
 import { guideMeta } from '@/components/TutorialGuide';
 import type { FileMap, Project } from '@/lib/types';
+import GitHubRepoPickerDialog from '@/components/GitHubRepoPickerDialog';
 import ImportDialog from '@/components/ImportDialog';
 import NewProjectDialog, { type NewProjectChoice } from '@/components/NewProjectDialog';
 import Modal from '@/components/Modal';
@@ -51,6 +52,10 @@ export default function HomeScreen() {
   const canExpandGuides = shownGuides.length > 6;
   const visibleGuides = canExpandGuides && !guidesExpanded ? shownGuides.slice(0, 6) : shownGuides;
   const [scan, setScan] = useState<{ scan: GitHubScan; client: GitHubClient } | null>(null);
+  const [ghClient, setGhClient] = useState<GitHubClient | null>(null);
+  const [ghSession, setGhSession] = useState<GitHubSession | null>(null);
+  const [ghUser, setGhUser] = useState<GitHubUser | undefined>();
+  const [repoPickerOpen, setRepoPickerOpen] = useState(false);
   const [pendingRemove, setPendingRemove] = useState<Project | null>(null);
   const [renaming, setRenaming] = useState<Project | null>(null);
   const [nameDraft, setNameDraft] = useState('');
@@ -59,6 +64,41 @@ export default function HomeScreen() {
   useEffect(() => {
     let live = true;
     void initStorage().then(() => { if (live) setProjects(loadProjects()); });
+    return () => { live = false; };
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    const params = new URLSearchParams(window.location.search);
+    const wantsImport = params.get('import') === 'github';
+    const oauthResult = params.get('github');
+    if (wantsImport || oauthResult) {
+      params.delete('import');
+      params.delete('github');
+      const nextSearch = params.toString();
+      window.history.replaceState({}, '', window.location.pathname + (nextSearch ? '?' + nextSearch : '') + window.location.hash);
+    }
+
+    void resolveGitHubClient().then(async (resolved) => {
+      if (!live) return;
+      setGhSession(resolved.session);
+      setGhClient(resolved.client);
+      if (resolved.client.kind === 'token') {
+        try {
+          const found = await tokenUser(resolved.client);
+          if (live) setGhUser(found);
+        } catch {
+          if (live) setGhUser(undefined);
+        }
+      } else {
+        setGhUser(resolved.user);
+      }
+      if (wantsImport && oauthResult === 'connected' && resolved.client.kind !== 'anonymous') {
+        setRepoPickerOpen(true);
+      } else if (wantsImport && oauthResult === 'error') {
+        setError('GitHub sign-in did not finish. Try connecting again, or paste a repository URL.');
+      }
+    });
     return () => { live = false; };
   }, []);
 
@@ -135,13 +175,29 @@ export default function HomeScreen() {
     setPicker(null);
     setScan(null);
     try {
-      const { client } = await resolveGitHubClient();
-      setScan({ scan: await scanGitHubRepo(githubUrl, client), client });
+      const resolved = await resolveGitHubClient();
+      setGhSession(resolved.session);
+      setGhClient(resolved.client);
+      setScan({ scan: await scanGitHubRepo(githubUrl, resolved.client), client: resolved.client });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
+  };
+
+  const disconnectGithub = async () => {
+    forgetToken();
+    try {
+      await fetch('/api/github/logout', { method: 'POST', credentials: 'same-origin' });
+    } catch {
+      // Ignore network errors while clearing local state.
+    }
+    const resolved = await resolveGitHubClient();
+    setGhSession(resolved.session);
+    setGhClient(resolved.client);
+    setGhUser(resolved.user);
+    setRepoPickerOpen(false);
   };
 
   const importFolder = async (list: FileList | null) => {
@@ -235,7 +291,7 @@ export default function HomeScreen() {
             <button
               type="button"
               onClick={() => setCreating(true)}
-              className="mt-4 inline-flex h-11 w-fit items-center rounded-[10px] px-4 text-[14px] font-medium md:mt-auto md:h-10"
+              className="mt-4 inline-flex h-12 w-full items-center justify-center rounded-[12px] px-5 text-[15px] font-medium md:mt-auto md:h-[3.25rem]"
               style={{ background: 'var(--color-ink-strong)', color: 'var(--color-canvas)' }}
             >
               Create a project
@@ -247,7 +303,7 @@ export default function HomeScreen() {
                 aria-expanded={quickStartOpen}
                 aria-controls="quick-start-menu"
                 onClick={() => setQuickStartOpen((open) => !open)}
-                className="home-secondary flex h-11 w-full items-center justify-between rounded-[10px] px-4 text-[14px] font-medium md:h-10"
+                className="home-secondary flex h-12 w-full items-center justify-between rounded-[12px] px-5 text-[15px] font-medium md:h-[3.25rem]"
               >
                 <span>Quick start</span>
                 <span aria-hidden="true" className="text-[11px]" style={{ color: 'var(--color-ink-subtle)' }}>{quickStartOpen ? '▲' : '▼'}</span>
@@ -286,7 +342,7 @@ export default function HomeScreen() {
             <p className="mt-3 text-[14px] leading-relaxed" style={{ color: 'var(--color-ink-subtle)' }}>
               A Move package, a monorepo or any codebase. Several Move.toml files ask which to open; none opens a workspace.
             </p>
-            <label className="home-secondary mt-auto inline-flex h-11 w-fit items-center px-4 rounded-[10px] text-[14px] font-medium cursor-pointer focus-within:outline focus-within:outline-2 focus-within:outline-[var(--color-accent)] md:h-10">
+            <label className="home-secondary mt-auto inline-flex h-12 w-full items-center justify-center px-5 rounded-[12px] text-[15px] font-medium cursor-pointer focus-within:outline focus-within:outline-2 focus-within:outline-[var(--color-accent)] md:h-[4.25rem]">
               Choose folder
               <input
                 type="file"
@@ -305,9 +361,46 @@ export default function HomeScreen() {
             <p className="text-[12px] font-medium" style={{ color: 'var(--color-accent)' }}>03</p>
             <h2 className="display mt-3 text-[28px]">Import from GitHub</h2>
             <p className="mt-3 text-[14px] leading-relaxed" style={{ color: 'var(--color-ink-subtle)' }}>
-              Any repo or folder URL. Open just the Move contract, or the whole codebase, Sui or not.
+              Connect GitHub to pick from your repos, or paste any repo or folder URL.
             </p>
-            <form className="mt-4 flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); void importGithub(); }}>
+            <div className="mt-4 flex flex-col gap-2">
+              {ghClient && ghClient.kind !== 'anonymous' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => { setError(''); setRepoPickerOpen(true); }}
+                    className="inline-flex h-11 w-full items-center justify-center rounded-[10px] px-4 text-[14px] font-medium md:h-10"
+                    style={{ background: 'var(--color-ink-strong)', color: 'var(--color-canvas)' }}
+                  >
+                    Choose a repository
+                  </button>
+                  <div className="flex items-center justify-between gap-2 text-[12px]" style={{ color: 'var(--color-ink-subtle)' }}>
+                    <span className="truncate">{ghUser ? 'Connected as @' + ghUser.login : 'GitHub connected'}</span>
+                    <button type="button" onClick={() => { void disconnectGithub(); }} className="underline hover:opacity-80">
+                      Disconnect
+                    </button>
+                  </div>
+                </>
+              ) : ghSession && !ghSession.configured ? (
+                <p className="text-[12px]" style={{ color: 'var(--color-ink-subtle)' }}>
+                  GitHub OAuth is not configured on this server. Paste a public repo URL below.
+                </p>
+              ) : (
+                <a
+                  href={'/api/github/auth?returnTo=' + encodeURIComponent('/?import=github')}
+                  className="inline-flex h-11 w-full items-center justify-center rounded-[10px] px-4 text-[14px] font-medium md:h-10"
+                  style={{ background: 'var(--color-ink-strong)', color: 'var(--color-canvas)' }}
+                >
+                  Connect GitHub
+                </a>
+              )}
+            </div>
+            <div className="my-3 flex items-center gap-2 text-[11px] uppercase tracking-wider" style={{ color: 'var(--color-ink-subtle)' }}>
+              <span className="h-px flex-1" style={{ background: 'var(--color-hairline)' }} />
+              <span>or paste a link</span>
+              <span className="h-px flex-1" style={{ background: 'var(--color-hairline)' }} />
+            </div>
+            <form className="flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); void importGithub(); }}>
               <input
                 aria-label="GitHub URL"
                 value={githubUrl}
@@ -324,9 +417,6 @@ export default function HomeScreen() {
               >
                 {busy ? 'Scanning…' : 'Scan repository'}
               </button>
-              {!busy && !githubUrl.trim() && (
-                <p className="text-[12px]" style={{ color: 'var(--color-ink-subtle)' }}>Paste a repo URL to enable scanning.</p>
-              )}
             </form>
           </section>
         </div>
@@ -464,6 +554,19 @@ export default function HomeScreen() {
       )}
 
       {creating && <NewProjectDialog onCreate={createFromStarter} onClose={() => setCreating(false)} />}
+
+      {repoPickerOpen && ghClient && ghClient.kind !== 'anonymous' && (
+        <GitHubRepoPickerDialog
+          client={ghClient}
+          user={ghUser}
+          reconnectHref={'/api/github/auth?returnTo=' + encodeURIComponent('/?import=github')}
+          onScanned={(scanned, client) => {
+            setRepoPickerOpen(false);
+            setScan({ scan: scanned, client });
+          }}
+          onClose={() => setRepoPickerOpen(false)}
+        />
+      )}
 
       {scan && (
         <ImportDialog scan={scan.scan} client={scan.client} onImported={finishImport} onClose={() => setScan(null)} />

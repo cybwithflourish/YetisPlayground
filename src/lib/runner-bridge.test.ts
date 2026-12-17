@@ -150,6 +150,14 @@ describe('messages', () => {
 describe('runnerUrl and needsNode', () => {
   it('reads NEXT_PUBLIC_RUNNER_URL and defaults to localhost in dev', () => {
     assert.equal(runnerUrl({ NEXT_PUBLIC_RUNNER_URL: 'https://run.yp.cybwithflourish.tech/', NODE_ENV: 'production' }), 'https://run.yp.cybwithflourish.tech');
+    assert.equal(
+      runnerUrl({ NEXT_PUBLIC_RUNNER_URL: 'https://run.yp.cybwithflourish.tech,https://yp-runner.vercel.app', NODE_ENV: 'production' }),
+      'https://run.yp.cybwithflourish.tech',
+    );
+    assert.equal(
+      runnerUrl({ NEXT_PUBLIC_RUNNER_URL: 'bad, https://run.yp.cybwithflourish.tech/ ', NODE_ENV: 'production' }),
+      'https://run.yp.cybwithflourish.tech',
+    );
     assert.equal(runnerUrl({ NODE_ENV: 'development' }), DEV_RUNNER_URL);
     assert.equal(runnerUrl({ NODE_ENV: 'production' }), null);
     assert.equal(runnerUrl({ NEXT_PUBLIC_RUNNER_URL: 'not a url', NODE_ENV: 'production' }), null);
@@ -188,7 +196,7 @@ describe('openRunner', () => {
     const synced: unknown[] = [];
     const session = openRunner({ url: RUNNER, name: 'App', files: { 'package.json': '{}' }, win: fake.host, onState: (state) => states.push(state), onSyncBack: (delta) => synced.push(delta) })!;
     assert.ok(session);
-    assert.equal(fake.opened(), RUNNER + '#session=' + session.session);
+    assert.equal(fake.opened(), RUNNER + '/bridge.html#session=' + session.session);
     assert.deepEqual(states, ['waiting']);
 
     // Edits before ready only update the snapshot.
@@ -224,6 +232,76 @@ describe('openRunner', () => {
     assert.ok(!fake.listening());
     assert.equal(session.update({}), false);
     assert.equal(session.isOpen(), false);
+  });
+
+  it('keeps syncing through the relay iframe after COOP severs window.opener', () => {
+    const targetSent: { message: RunnerMessage; origin: string }[] = [];
+    const relaySent: { message: RunnerMessage; origin: string }[] = [];
+    const target = { closed: false, postMessage: (message: RunnerMessage, origin: string) => targetSent.push({ message, origin }) };
+    const relayWindow = { postMessage: (message: RunnerMessage, origin: string) => relaySent.push({ message, origin }) };
+    let removed = false;
+    const frame = {
+      src: '',
+      style: { display: '' },
+      contentWindow: relayWindow,
+      setAttribute: () => {},
+      remove: () => { removed = true; },
+    };
+    let listener: ((event: MessageEvent) => void) | null = null;
+    let tick: (() => void) | null = null;
+    const host = {
+      open: () => target as unknown as Window,
+      addEventListener: (_type: string, fn: EventListener) => { listener = fn as (event: MessageEvent) => void; },
+      removeEventListener: () => { listener = null; },
+      setInterval: (fn: () => void) => { tick = fn; return 1; },
+      clearInterval: () => { tick = null; },
+      document: {
+        createElement: () => frame,
+        body: { appendChild: () => frame },
+      },
+    };
+    const deliver = (data: unknown, source: unknown) => listener?.({ data, origin: RUNNER, source } as MessageEvent);
+    const runTick = () => tick?.();
+    const states: string[] = [];
+    const session = openRunner({
+      url: RUNNER + ',https://fallback.example.com',
+      name: 'App',
+      files: { 'package.json': '{}' },
+      win: host as never,
+      onState: (state) => states.push(state),
+    })!;
+    assert.ok(session);
+    assert.equal(frame.src, RUNNER + '/bridge.html?relay=1#session=' + session.session);
+
+    // Bridge page announces ready via opener and receives load.
+    deliver({ type: 'yp:runner:ready', version: 1, session: session.session }, target);
+    assert.equal(targetSent.length, 1);
+    assert.equal(targetSent[0].message.type, 'yp:runner:load');
+
+    // Bridge navigates to COOP-isolated /, so target.closed becomes true in yp.
+    target.closed = true;
+    runTick();
+    assert.equal(session.isOpen(), true, 'session stays open via relay iframe after COOP swap');
+
+    // Subsequent edits flow through the relay iframe.
+    assert.equal(session.update({ 'package.json': '{}', 'index.ts': 'console.log(1)' }), true);
+    assert.equal(relaySent.length, 1);
+    assert.deepEqual(relaySent[0].message, {
+      type: 'yp:runner:file-update',
+      version: 1,
+      session: session.session,
+      upserts: { 'index.ts': 'console.log(1)' },
+      deletes: [],
+    });
+
+    // Status and close arrive through the relay iframe.
+    deliver({ type: 'yp:runner:status', version: 1, session: session.session, state: 'running' }, relayWindow);
+    assert.deepEqual(states, ['waiting', 'running']);
+
+    deliver({ type: 'yp:runner:status', version: 1, session: session.session, state: 'stopped', detail: 'Runner tab closed.' }, relayWindow);
+    assert.equal(session.isOpen(), false);
+    assert.equal(removed, true);
+    assert.deepEqual(states.at(-1), 'closed');
   });
 
   it('returns null for a bad URL or a blocked pop-up', () => {

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { GitHubClient } from './github-client';
-import { downloadGitHubPackage, downloadGitHubRepo, scanGitHubRepo } from './github';
+import { downloadGitHubPackage, downloadGitHubRepo, listUserRepos, scanGitHubRepo } from './github';
 import {
   WHOLE_REPO_MAX_FILES,
   classifyRepo,
@@ -193,5 +193,51 @@ describe('GitHub scan and import', () => {
     assert.equal(imported.files['web/public/logo.png'], undefined);
     assert.equal(imported.git.mode, 'repo');
     assert.equal(progress.at(-1), Object.keys(imported.files).length);
+  });
+});
+
+describe('listUserRepos', () => {
+  it('lists public and private repos from /user/repos using the connected client', async () => {
+    const calls: string[] = [];
+    const client: GitHubClient = {
+      kind: 'session',
+      async json<T>(method: string, path: string) {
+        calls.push(method + ' ' + path);
+        return [
+          {
+            id: 42,
+            name: 'secret-move',
+            full_name: 'cyb/secret-move',
+            owner: { login: 'cyb' },
+            description: 'Private Move contract',
+            private: true,
+            default_branch: 'main',
+            updated_at: '2026-12-17T10:00:00Z',
+            language: 'Move',
+            html_url: 'https://github.com/cyb/secret-move',
+          },
+        ] as T;
+      },
+      async text() {
+        throw new Error('unused');
+      },
+    };
+    const repos = await listUserRepos(client);
+    assert.equal(calls.length, 1);
+    assert.match(calls[0], /^GET \/user\/repos\?/);
+    assert.deepEqual(repos, [
+      {
+        id: 42,
+        name: 'secret-move',
+        fullName: 'cyb/secret-move',
+        owner: 'cyb',
+        description: 'Private Move contract',
+        private: true,
+        defaultBranch: 'main',
+        updatedAt: '2026-12-17T10:00:00Z',
+        language: 'Move',
+        htmlUrl: 'https://github.com/cyb/secret-move',
+      },
+    ]);
   });
 });

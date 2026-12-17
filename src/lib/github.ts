@@ -271,3 +271,46 @@ async function downloadEntries(
   });
   return files;
 }
+
+export interface GitHubRepoSummary {
+  id: number;
+  name: string;
+  fullName: string;
+  owner: string;
+  description: string | null;
+  private: boolean;
+  defaultBranch: string;
+  updatedAt: string;
+  language: string | null;
+  htmlUrl: string;
+}
+
+/** Lists repositories the signed-in GitHub account can access, most recently updated first. */
+export async function listUserRepos(client: GitHubClient): Promise<GitHubRepoSummary[]> {
+  const items = await client.json<
+    Array<{
+      id: number;
+      name: string;
+      full_name: string;
+      owner: { login: string };
+      description?: string | null;
+      private: boolean;
+      default_branch: string;
+      updated_at: string;
+      language?: string | null;
+      html_url: string;
+    }>
+  >('GET', '/user/repos?sort=updated&per_page=100&affiliation=owner,collaborator,organization_member');
+  return items.map((item) => ({
+    id: item.id,
+    name: item.name,
+    fullName: item.full_name,
+    owner: item.owner.login,
+    description: item.description ?? null,
+    private: Boolean(item.private),
+    defaultBranch: item.default_branch,
+    updatedAt: item.updated_at,
+    language: item.language ?? null,
+    htmlUrl: item.html_url,
+  }));
+}
