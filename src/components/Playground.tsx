@@ -9,18 +9,19 @@ import { useRouter } from 'next/navigation';
 import { useCurrentAccount, useDAppKit } from '@mysten/dapp-kit-react';
 import EditorGrid from '@/components/EditorGrid';
 import FileTree from '@/components/FileTree';
+import GitPanel from '@/components/GitPanel';
 import InteractPanel from '@/components/InteractPanel';
 import Modal from '@/components/Modal';
 import PreviewPane from '@/components/PreviewPane';
 import RepoAvatar from '@/components/RepoAvatar';
 import Sash from '@/components/Sash';
 import TopBar from '@/components/TopBar';
-import TutorialGuide from '@/components/TutorialGuide';
+import TutorialGuide, { type GuideCheck } from '@/components/TutorialGuide';
 import { useSessionSigner } from '@/components/SessionSigner';
 import { useActiveNetwork } from '@/components/useActiveNetwork';
 import { requestBalanceRefresh } from '@/lib/balance-refresh';
 import { compilePackage } from '@/lib/compiler';
-import { activateTab, closeTab, moveTab, openFile, paneFile, placeTab, preferredSourceFile, renameLayoutPaths, restoreLayout, setSplitRatio, singlePane, type EditorNode } from '@/lib/editor-layout';
+import { activateTab, closeTab, moveTab, openFile, paneFile, placeTab, renameLayoutPaths, restoreLayout, setSplitRatio, singlePane, type EditorNode } from '@/lib/editor-layout';
 import { diagnosticLocation, parseMoveDiagnostics, type MoveDiagnostic } from '@/lib/move-diagnostics';
 import { buildPublishTransaction, explorerObjectUrl, explorerTxUrl, readDeployOutcome } from '@/lib/deploy';
 import { readDeployments, rememberDeployment, saveDeployments } from '@/lib/deployments';
@@ -35,7 +36,11 @@ import { savePackageToDisk } from '@/lib/save-package';
 import { encodeShare, sharePath } from '@/lib/share';
 
 const SKIP_FILE_DELETE = 'yeti-playground-skip-file-delete';
-import { createProjectFromFiles, duplicateProject, getProject, loadProjects, mergeProject, saveProjects, withProjectName } from '@/lib/storage';
+import { createProjectFromFiles, duplicateProject, getProject, initStorage, loadProjects, mergeProject, saveProjects, withProjectName } from '@/lib/storage';
+import { hasMovePackage, isWorkspace, mapDiagnosticsToProject, moveBuildFiles, projectPathFromPackage } from '@/lib/workspace';
+import { projectChanges } from '@/lib/git-sync';
+import { planGuideApply } from '@/lib/guide-apply';
+import { needsNode, openRunner, runnerUrl, type RunnerSession } from '@/lib/runner-bridge';
 import { tutorialById, type TutorialAction } from '@/lib/tutorials';
 import type { CompileResult, FileMap, Project } from '@/lib/types';
 
@@ -98,12 +103,19 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
   const [interactOpen, setInteractOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideStep, setGuideStep] = useState(0);
+  const [guideCheck, setGuideCheck] = useState<GuideCheck>({ status: 'idle' });
+  const [notice, setNotice] = useState<{ id: number; text: string } | null>(null);
+  const noticeTimer = useRef<number | undefined>(undefined);
   const [publishedId, setPublishedId] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [shareNote, setShareNote] = useState('');
   const [built, setBuilt] = useState<{ network: typeof network; result: CompileResult } | null>(null);
   const [filesOpen, setFilesOpen] = useState(true);
+  const [sideTab, setSideTab] = useState<'files' | 'git'>('files');
+  const [runnerNote, setRunnerNote] = useState<string | null>(null);
+  const [runnerSetup, setRunnerSetup] = useState(false);
+  const runnerRef = useRef<RunnerSession | null>(null);
   const [outputOpen, setOutputOpen] = useState(true);
   const [filesWidth, setFilesWidth] = useState(FILES_DEFAULT);
   const [outputHeight, setOutputHeight] = useState(OUTPUT_DEFAULT);
@@ -131,18 +143,90 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
   const wideRef = useRef(true);
 
   useEffect(() => {
-    const loaded = loadProjects();
-    const found = loaded.find((item) => item.id === projectId) ?? getProject(projectId);
-    setProject(found ?? null);
-    projectRef.current = found;
-    if (!found) return;
-    const restored = restoreLayout(found.editorLayout, Object.keys(found.files), found.activeFile, found.activePane);
+    let live = true;
+    void initStorage().then(() => {
+      if (!live) return;
+      const loaded = loadProjects();
+      const found = loaded.find((item) => item.id === projectId) ?? getProject(projectId);
+      setProject(found ?? null);
+      projectRef.current = found;
+      if (!found) return;
+      const restored = restoreLayout(found.editorLayout, Object.keys(found.files), found.activeFile, found.activePane);
+      layoutRef.current = restored.layout;
+      activePaneRef.current = restored.activeId;
+      setLayout(restored.layout);
+      setActivePane(restored.activeId);
+      setCurrentFile(restored.file);
+    });
+    return () => { live = false; };
+  }, [projectId]);
+
+  // Live edits flow to an open runner tab.
+  useEffect(() => {
+    if (project && runnerRef.current && !runnerRef.current.update(project.files)) runnerRef.current = null;
+  }, [project]);
+
+  useEffect(() => () => runnerRef.current?.close(), []);
+
+  const runInNode = () => {
+    const current = projectRef.current;
+    if (!current) return;
+    if (runnerRef.current?.isOpen()) {
+      setRunnerNote('The runner is already open in another tab. Close it to start a fresh one.');
+      return;
+    }
+    const url = runnerUrl();
+    if (!url) {
+      setRunnerSetup(true);
+      return;
+    }
+    const session = openRunner({
+      url,
+      name: current.name,
+      files: current.files,
+      onState: (state, detail) => {
+        const labels: Record<string, string> = {
+          waiting: 'Opening the runner…',
+          booting: 'Runner: starting Node…',
+          installing: 'Runner: installing packages…',
+          starting: 'Runner: starting the dev server…',
+          running: 'Runner: live. Edits here sync to the runner tab.',
+          stopped: 'Runner: stopped.',
+          error: 'Runner error: ' + (detail ?? 'see the runner tab.'),
+          closed: '',
+        };
+        setRunnerNote(labels[state] || null);
+        if (state === 'closed') runnerRef.current = null;
+      },
+      onSyncBack: ({ upserts, deletes }) => {
+        const latest = projectRef.current;
+        if (!latest) return;
+        const files = { ...latest.files, ...upserts };
+        for (const path of deletes) delete files[path];
+        const next = { ...latest, files, lastEdited: Date.now() };
+        replaceFiles(next);
+        remember(next);
+        setRunnerNote('Synced ' + (Object.keys(upserts).length + deletes.length) + ' file changes from the runner.');
+      },
+    });
+    if (!session) {
+      setRunnerNote('Your browser blocked the runner tab. Allow pop-ups for this site, then try again.');
+      return;
+    }
+    runnerRef.current = session;
+  };
+
+  /** A pull or branch switch rewrote files: keep open tabs that still exist. */
+  const replaceFiles = (next: Project) => {
+    const restored = restoreLayout(layoutRef.current, Object.keys(next.files), paneFile(layoutRef.current, activePaneRef.current), activePaneRef.current);
     layoutRef.current = restored.layout;
     activePaneRef.current = restored.activeId;
     setLayout(restored.layout);
     setActivePane(restored.activeId);
     setCurrentFile(restored.file);
-  }, [projectId]);
+    setBuilt(null);
+    setDiagnostics([]);
+  };
 
   useEffect(() => {
     setMainnetArmed(false);
@@ -419,9 +503,10 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
 
   const handleBuild = async () => {
     if (!project) return;
-    const moveSources = Object.keys(project.files).filter((path) => path.endsWith('.move'));
-    if (moveSources.length > 0 && moveSources.every((path) => !project.files[path].trim())) {
-      const named = project.files['Move.toml']?.match(/\[addresses\]\s*\n\s*([A-Za-z_]\w*)\s*=/)?.[1] ?? 'my_package';
+    const moveFiles = moveBuildFiles(project);
+    const moveSources = Object.keys(moveFiles).filter((path) => path.endsWith('.move'));
+    if (moveSources.length > 0 && moveSources.every((path) => !moveFiles[path].trim())) {
+      const named = moveFiles['Move.toml']?.match(/\[addresses\]\s*\n\s*([A-Za-z_]\w*)\s*=/)?.[1] ?? 'my_package';
       setBuilt(null);
       setDiagnostics([]);
       setLinks(null);
@@ -439,10 +524,10 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
     setBuilding(true);
     setLinks(null);
     setOutput(`Building for ${network}…`);
-    const result = await compilePackage(project.files, { network, origin: project.origin });
+    const result = await compilePackage(moveFiles, { network, origin: project.origin });
     const report = result.diagnostics.join('\n');
     setBuilt(result.success ? { network, result } : null);
-    setDiagnostics(parseMoveDiagnostics(report));
+    setDiagnostics(mapDiagnosticsToProject(project, parseMoveDiagnostics(report)));
     setOutput(report);
     setBuilding(false);
   };
@@ -606,23 +691,27 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
 
   const activeTutorial = tutorialId ?? '';
 
-  const handleTest = async () => {
-    if (!project) return;
-    const found = findMoveTests(project.files);
-    const tsFiles = tsTestFiles(project.files);
+  const handleTest = async (): Promise<{ ok: boolean; detail: string } | null> => {
+    if (!project) return null;
+    let ok = true;
+    const moveFiles = moveBuildFiles(project);
+    const found = findMoveTests(moveFiles);
+    // TS tests are the yp. full-stack kind. An imported codebase keeps its own test runner.
+    const tsFiles = isWorkspace(project) ? [] : tsTestFiles(project.files);
     setOutputOpen(true);
     if (found.length === 0 && tsFiles.length === 0) {
       setOutput(`No #[test] functions in this project.\nAdd one, or run \`${localTestCommand()}\` locally.`);
-      return;
+      return { ok: false, detail: 'This project has no tests yet. Add a #[test] function first.' };
     }
     setTesting(true);
     const sections: string[] = [];
     if (found.length > 0) {
       setOutput(`Running ${found.length} #[test] function${found.length === 1 ? '' : 's'}…`);
-      const raw = await runMoveTests(project.files, { network, origin: project.origin });
+      const raw = await runMoveTests(moveFiles, { network, origin: project.origin });
       // The Move test runner colours its report with ANSI codes. The Output panel is plain text.
       const result = 'error' in raw ? { ...raw, error: stripAnsi(raw.error) } : { ...raw, output: stripAnsi(raw.output) };
       const listed = found.map((item) => `${item.module}::${item.name}`).join('\n');
+      if ('error' in result || !result.passed) ok = false;
       if ('error' in result) {
         sections.push([`Test runner: ${result.error}`, ...result.notes, listed, `Local command: ${localTestCommand()}`].filter(Boolean).join('\n'));
       } else {
@@ -646,6 +735,7 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
           return bridgeSign(txJson);
         }, (text) => logs.push(text));
         const summary = summarizeTsTests(run.results, run.error);
+        if (!summary.ok) ok = false;
         sections.push([
           summary.ok ? 'TS tests passed' : 'TS tests failed',
           env.packageId ? `Package ${env.packageId}` : 'No deployment for this project on this network yet. Deploy to test against it.',
@@ -653,11 +743,26 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
           ...summary.lines,
         ].join('\n'));
       } catch (error) {
+        ok = false;
         sections.push(`TS tests could not start: ${error instanceof Error ? error.message : String(error)}`);
       }
       setOutput(sections.join('\n\n'));
     }
     setTesting(false);
+    return ok
+      ? { ok, detail: 'every test passes. Move on to the next step.' }
+      : { ok, detail: 'a test failed or did not compile. The Output panel shows which one.' };
+  };
+
+  const verifyGuide = async () => {
+    setGuideCheck({ status: 'running' });
+    const result = await handleTest();
+    setGuideCheck(result ? { status: result.ok ? 'passed' : 'failed', detail: result.detail } : { status: 'idle' });
+  };
+
+  const changeGuideStep = (index: number) => {
+    setGuideCheck({ status: 'idle' });
+    setGuideStep(index);
   };
 
   const shareProject = async () => {
@@ -692,13 +797,31 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
     router.push(`/p/${copy.id}${activeTutorial ? `?tutorial=${activeTutorial}` : ''}`);
   };
 
-  const applyCheckpoint = (partial: FileMap, file?: string) => {
+  const flash = (text: string) => {
+    window.clearTimeout(noticeTimer.current);
+    setNotice({ id: Date.now(), text });
+    noticeTimer.current = window.setTimeout(() => setNotice(null), 3500);
+  };
+
+  useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
+
+  /** Writes checkpoint or solution files into the project, opens the main file and confirms what changed. */
+  const applyCheckpoint = (partial: FileMap, file?: string, label: 'checkpoint' | 'solution' = 'checkpoint') => {
     const current = projectRef.current;
     if (!current) return;
-    setBuilt(null);
-    remember({ ...current, files: { ...current.files, ...partial }, lastEdited: Date.now() });
-    const open = file && partial[file] !== undefined ? file : preferredSourceFile(Object.keys(partial));
-    if (open) selectFile(open);
+    const plan = planGuideApply(current.files, partial, file, label);
+    if (plan.changed.length > 0) {
+      setBuilt(null);
+      setDiagnostics([]);
+      remember({ ...current, files: plan.files, lastEdited: Date.now() });
+    }
+    const open = plan.open;
+    if (open) {
+      selectFile(open);
+      // Desktop: move the cursor to the top of the file. Phones skip focus so the keyboard stays down.
+      if (window.matchMedia('(pointer: fine)').matches) setReveal({ file: open, line: 1, column: 1, id: Date.now() });
+    }
+    flash(plan.message);
   };
 
   const runTutorialAction = (action: TutorialAction) => {
@@ -762,6 +885,9 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
   const deployLabel = deploying ? 'Deploying…' : mainnetArmed ? 'Confirm mainnet deploy' : 'Deploy';
   const busy = building || deploying || testing;
   const hasFrontend = Boolean(frontendEntry(project.files));
+  const moveReady = hasMovePackage(project);
+  const gitChanges = projectChanges(project).length;
+  const openGit = () => { setSideTab('git'); setFilesOpen(true); };
   const previewEnv = hasFrontend && previewOpen ? fullStackEnv(project.id) : null;
   const signerLabel = session.address ? `${session.kind === 'burner' ? 'Burner' : 'Imported key'} ${shortAddress(session.address)}` : account ? `Wallet ${shortAddress(account.address)}` : null;
 
@@ -781,7 +907,7 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
             </span>
           )
         }
-        primary={
+        primary={moveReady ? (
           <>
             <button
               type="button"
@@ -806,7 +932,16 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
               <span className="hidden md:inline">{deployLabel}</span>
             </button>
           </>
-        }
+        ) : (
+          <button
+            type="button"
+            onClick={openGit}
+            title="No Move package in this workspace. Build and Deploy appear when one is added."
+            className="inline-flex h-11 items-center gap-2 rounded-full bg-white/10 px-3.5 text-[13px] font-semibold text-white md:h-9"
+          >
+            Git{gitChanges > 0 && <span className="tnum rounded-full bg-white/15 px-1.5 text-[12px]">{gitChanges}</span>}
+          </button>
+        )}
       >
         <div className="flex w-full flex-col gap-2 md:hidden">
           {renaming ? (
@@ -815,24 +950,53 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
               <button type="submit" className="h-11 rounded-full bg-white/10 px-3 text-[13px] text-white">Save</button>
             </form>
           ) : (
-            <button type="button" className="h-11 rounded-full bg-white/10 px-3 text-[13px] text-white" onClick={() => { setNameDraft(project.name); setRenaming(true); }}>Rename project</button>
+            <button type="button" data-keep-menu className="h-11 rounded-full bg-white/10 px-3 text-[13px] text-white" onClick={() => { setNameDraft(project.name); setRenaming(true); }}>Rename project</button>
           )}
           <button type="button" className="h-11 rounded-full bg-white/10 px-3 text-[13px] text-white" onClick={duplicate}>Duplicate project</button>
-          <button type="button" className="h-11 rounded-full bg-white/10 px-3 text-[13px] text-white" onClick={() => setFilesOpen((open) => !open)}>Files</button>
+          <button type="button" className="h-11 rounded-full bg-white/10 px-3 text-[13px] text-white" onClick={() => { setSideTab('files'); setFilesOpen((open) => !open); }}>Files</button>
+          <button type="button" className="h-11 rounded-full bg-white/10 px-3 text-[13px] text-white" onClick={openGit}>Git{gitChanges > 0 ? ' · ' + gitChanges + ' change' + (gitChanges === 1 ? '' : 's') : ''}</button>
         </div>
-        <button type="button" onClick={() => { void handleTest(); }} disabled={busy} title="Run #[test] functions in the browser" className="h-11 w-full rounded-full bg-white/10 px-3 text-[13px] font-semibold text-white disabled:opacity-50 md:h-9 md:w-auto">
+        {moveReady && <button type="button" onClick={() => { void handleTest(); }} disabled={busy} title="Run #[test] functions in the browser" className="h-11 w-full rounded-full bg-white/10 px-3 text-[13px] font-semibold text-white disabled:opacity-50 md:h-9 md:w-auto">
           {testing ? 'Testing…' : 'Test'}
-        </button>
+        </button>}
         <button type="button" onClick={() => { void shareProject(); }} title="Copy a link that opens this package" className="h-11 w-full rounded-full bg-white/10 px-3 text-[13px] text-white md:h-9 md:w-auto">
           {shareNote || 'Share'}
         </button>
         <button type="button" onClick={() => { setGuideOpen((open) => !open); if (!guideOpen) setInteractOpen(false); }} aria-pressed={guideOpen} className="h-11 w-full rounded-full bg-white/10 px-3 text-[13px] text-white md:h-9 md:w-auto">Guide</button>
-        <button type="button" onClick={() => { setInteractOpen((open) => !open); if (!interactOpen) setGuideOpen(false); }} aria-pressed={interactOpen} className="h-11 w-full rounded-full bg-white/10 px-3 text-[13px] text-white md:h-9 md:w-auto">Interact</button>
+        {moveReady && <button type="button" onClick={() => { setInteractOpen((open) => !open); if (!interactOpen) setGuideOpen(false); }} aria-pressed={interactOpen} className="h-11 w-full rounded-full bg-white/10 px-3 text-[13px] text-white md:h-9 md:w-auto">Interact</button>}
         {hasFrontend && (
           <button type="button" onClick={() => { setPreviewOpen((open) => !open); if (!previewOpen) setInteractOpen(false); }} aria-pressed={previewOpen} title="Run the frontend in a sandboxed live preview" className="h-11 w-full rounded-full bg-white/10 px-3 text-[13px] text-white md:h-9 md:w-auto">Preview</button>
         )}
-        <WalletBar />
+        {needsNode(project) && (
+          <button type="button" onClick={runInNode} title="Run this project with Node in the WebContainer runner (new tab)" className="h-11 w-full rounded-full bg-white/10 px-3 text-[13px] text-white md:h-9 md:w-auto">Run in Node</button>
+        )}
+        <div data-keep-menu className="contents"><WalletBar /></div>
       </TopBar>
+      {notice && <div key={notice.id} role="status" className="toast">{notice.text}</div>}
+      {runnerNote && (
+        <div role="status" className="mx-3 mt-2 flex items-center gap-3 rounded-[10px] border px-3 py-2 text-[13px] sm:mx-4" style={{ borderColor: 'var(--color-hairline)', background: 'var(--color-surface)', color: 'var(--color-ink)' }}>
+          <span className="min-w-0 flex-1">{runnerNote}</span>
+          <button type="button" className="ctl ctl-ghost" onClick={() => setRunnerNote(null)}>Dismiss</button>
+        </div>
+      )}
+      {runnerSetup && (
+        <Modal onClose={() => setRunnerSetup(false)} labelledBy="runner-setup-title" size="md">
+          <h2 id="runner-setup-title" className="text-[16px] font-medium leading-5" style={{ color: 'var(--color-ink-strong)' }}>Set up the Node runner</h2>
+          <p className="mt-2 text-[14px] leading-5">
+            Run in Node opens a separate runner app that needs its own site, so its isolation headers never touch wallets on yp.
+            This deployment has no runner URL yet.
+          </p>
+          <ol className="mt-3 list-decimal space-y-1 pl-5 text-[13px] leading-5" style={{ color: 'var(--color-ink)' }}>
+            <li>Deploy the <span className="font-mono">runner/</span> folder as its own Vercel project (for example run.yp.cybwithflourish.tech).</li>
+            <li>Set <span className="font-mono">NEXT_PUBLIC_RUNNER_URL</span> on yp. to that URL and redeploy.</li>
+            <li>Set <span className="font-mono">VITE_ALLOWED_ORIGINS</span> on the runner to this site&apos;s URL.</li>
+          </ol>
+          <p className="mt-3 text-[12px]" style={{ color: 'var(--color-ink-subtle)' }}>In local dev, run <span className="font-mono">npm run dev</span> in runner/ and yp. uses http://localhost:5173.</p>
+          <div className="mt-5 flex justify-end">
+            <button type="button" data-autofocus onClick={() => setRunnerSetup(false)} className="dialog-btn-primary h-11 rounded-full px-4 text-[13px] font-semibold sm:h-10">Got it</button>
+          </div>
+        </Modal>
+      )}
 
       <div ref={frameRef} className="glass relative mx-3 mt-3 flex min-h-0 flex-1 overflow-hidden rounded-[20px] sm:mx-4">
         {filesOpen && (
@@ -843,6 +1007,23 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
           style={{ '--files-w': filesOpen ? `${filesWidth}px` : '2.25rem', background: 'var(--color-surface)', borderColor: 'var(--color-hairline)' } as React.CSSProperties}
         >
           {filesOpen ? (
+            <>
+            <div role="tablist" aria-label="Sidebar" className="flex shrink-0 items-end gap-4 border-b px-3 pt-1" style={{ borderColor: 'var(--color-hairline)' }}>
+              <button type="button" role="tab" id="side-tab-files" aria-controls="side-panel" aria-selected={sideTab === 'files'} className="panel-tab" onClick={() => setSideTab('files')}>Files</button>
+              <button type="button" role="tab" id="side-tab-git" aria-controls="side-panel" aria-selected={sideTab === 'git'} className="panel-tab inline-flex items-center gap-1.5" onClick={() => setSideTab('git')}>
+                Git{gitChanges > 0 && <span className="status-badge" data-status="modified" aria-label={gitChanges + ' changes'}>{gitChanges}</span>}
+              </button>
+            </div>
+            <div id="side-panel" role="tabpanel" aria-labelledby={sideTab === 'git' ? 'side-tab-git' : 'side-tab-files'} className="flex min-h-0 flex-1 flex-col">
+            {sideTab === 'git' ? (
+              <GitPanel
+                project={project}
+                onChange={(next, filesReplaced) => {
+                  if (filesReplaced) replaceFiles(next);
+                  remember(next);
+                }}
+              />
+            ) : (
             <FileTree
               files={Object.keys(project.files)}
               folders={project.folders}
@@ -858,6 +1039,9 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
               onCollapse={() => setFilesOpen(false)}
               problems={problemFiles}
             />
+            )}
+            </div>
+            </>
           ) : (
             <button
               type="button"
@@ -894,9 +1078,13 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
               }}
             >
               <TutorialGuide
+                key={activeTutorial ?? 'none'}
                 tutorial={tutorialById(activeTutorial)}
                 step={guideStep}
-                onStep={setGuideStep}
+                onStep={changeGuideStep}
+                onVerify={() => { void verifyGuide(); }}
+                check={guideCheck}
+                busy={building || testing || deploying}
                 onApply={applyCheckpoint}
                 onAction={runTutorialAction}
                 onStart={startTutorial}
@@ -977,7 +1165,8 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
             {outputOpen && (
               <pre className="flex-1 overflow-auto px-4 pb-4 text-[12px] whitespace-pre-wrap" style={{ fontFamily: 'var(--font-mono)' }}>
                 {output.split('\n').map((line, index) => {
-                  const location = diagnosticLocation(line);
+                  const parsed = diagnosticLocation(line);
+                  const location = parsed ? { ...parsed, file: projectPathFromPackage(project, parsed.file) } : null;
                   if (!location || project.files[location.file] === undefined) {
                     return <div key={index}>{line || ' '}</div>;
                   }
@@ -1096,7 +1285,7 @@ export default function Playground({ projectId, tutorialId }: { projectId: strin
             projectId={project.id}
             network={network}
             packageId={publishedId}
-            files={project.files}
+            files={moveBuildFiles(project)}
             origin={project.origin}
             wide={wide && (interactWide || interactWidth >= 680)}
             expanded={interactWide}

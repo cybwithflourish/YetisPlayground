@@ -128,6 +128,17 @@ export default function MoveEditor({ path, value, onChange, diagnostics, reveal 
     }
   }, [api, diagnostics, path]);
 
+  // keepCurrentModel keeps one Monaco model per path. When an editor mounts (or switches path) onto a model
+  // that was edited earlier, @monaco-editor/react reuses that model as is and ignores the value prop.
+  // Writes from outside the editor (checkpoints, solutions, git pulls) must still show up, so sync here.
+  useEffect(() => {
+    if (!api) return;
+    const model = api.editor.getModel();
+    if (!model || model.uri.path.replace(/^\//, '') !== path || model.getValue() === value) return;
+    api.editor.executeEdits('yp-sync', [{ range: model.getFullModelRange(), text: value, forceMoveMarkers: true }]);
+    api.editor.pushUndoStop();
+  }, [api, path, value]);
+
   useEffect(() => {
     if (!api) return;
     const format = (event: Event) => {
