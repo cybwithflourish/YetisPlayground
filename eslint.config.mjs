@@ -21,6 +21,8 @@ const eslintConfig = defineConfig([
     'build/**',
     'next-env.d.ts',
     'public/yp-runtime/**',
+    // The WebContainer runner is a separate Vite app with its own tsconfig and build.
+    'runner/**',
   ]),
 ]);
 
