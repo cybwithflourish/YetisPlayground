@@ -13,7 +13,7 @@ import TopBar from '@/components/TopBar';
 import { preferredSourceFile } from '@/lib/editor-layout';
 import { registerMove } from '@/lib/move-language';
 import { decodeShare, type SharePayload } from '@/lib/share';
-import { createProjectFromFiles, loadProjects, mergeProject, saveProjects } from '@/lib/storage';
+import { createProjectFromFiles, flushStorage, initStorage, loadProjects, mergeProject, saveProjects } from '@/lib/storage';
 
 const WalletBar = dynamic(() => import('@/components/WalletBar'), { ssr: false });
 
@@ -130,12 +130,14 @@ export default function SharePage() {
     flash(setFileNote, (await copyText(payload.files[selected] ?? '')) ? 'Copied' : 'Copy failed', 'Copy file');
   };
 
-  const openInPlayground = () => {
+  const openInPlayground = async () => {
     if (!payload) return;
     setOpening(true);
+    await initStorage();
     const project = createProjectFromFiles(payload.name, payload.files, { kind: 'template' });
     if (payload.folders.length) project.folders = payload.folders;
     saveProjects(mergeProject(loadProjects(), project));
+    await flushStorage();
     router.push(`/p/${project.id}`);
   };
 

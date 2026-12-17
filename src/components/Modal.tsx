@@ -16,11 +16,16 @@ export default function Modal({
   labelledBy,
   children,
   className = '',
+  size = 'sm',
+  describedBy,
 }: {
   onClose: () => void;
   labelledBy: string;
   children: ReactNode;
   className?: string;
+  /** sm 384px, md 640px, lg 780px. */
+  size?: 'sm' | 'md' | 'lg';
+  describedBy?: string;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -81,7 +86,8 @@ export default function Modal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={labelledBy}
-        className={`dialog-surface w-full max-w-sm rounded-[20px] p-5 sm:p-6 ${className}`}
+        aria-describedby={describedBy}
+        className={`dialog-surface w-full ${size === 'lg' ? 'max-w-[780px]' : size === 'md' ? 'max-w-[640px]' : 'max-w-sm'} rounded-[20px] p-5 sm:p-6 ${className}`}
       >
         {children}
       </div>

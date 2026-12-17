@@ -9,7 +9,8 @@
     "start": "next start",
     "lint": "eslint",
     "test": "tsx --test src/**/*.test.ts",
-    "postinstall": "node scripts/patch-sui-move-builder.mjs"
+    "postinstall": "node scripts/patch-sui-move-builder.mjs",
+    "check:guides": "tsx scripts/check-guides.ts"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",
@@ -30,6 +31,7 @@
     "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
     "eslint-config-next": "16.5.1",
+    "fake-indexeddb": "^6.2.9",
     "tailwindcss": "4.3.5",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
