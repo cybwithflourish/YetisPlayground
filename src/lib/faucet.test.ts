@@ -16,6 +16,7 @@ import {
   clientIp,
   faucetReserveOk,
   formatMist,
+  formatMistCompact,
   formatWait,
   hashClientIp,
   ipHashSalt,
@@ -165,5 +166,43 @@ describe('postgres and valkey connection settings', () => {
     for (const column of ['address', 'ip_hash', 'amount_mist', 'status', 'digest', 'error', 'created_at']) {
       assert.match(sql, new RegExp(column));
     }
+  });
+});
+
+describe('formatMistCompact', () => {
+  it('rounds the wallet pill balance to 2 decimal places', () => {
+    assert.equal(formatMist('3952841489'), '3.952841489');
+    assert.equal(formatMistCompact('3952841489'), '3.95');
+    assert.equal(formatMistCompact(BigInt('3952841489')), '3.95');
+  });
+
+  it('shows exact zero as 0 and keeps two decimals otherwise', () => {
+    assert.equal(formatMistCompact('0'), '0');
+    assert.equal(formatMistCompact(BigInt(0)), '0');
+    assert.equal(formatMistCompact('1000000000'), '1.00');
+    assert.equal(formatMistCompact('1500000000'), '1.50');
+    assert.equal(formatMistCompact('1100000000'), '1.10');
+    assert.equal(formatMistCompact('10000000'), '0.01');
+  });
+
+  it('rounds half up, including into the next whole SUI', () => {
+    assert.equal(formatMistCompact('3954000000'), '3.95');
+    assert.equal(formatMistCompact('3955000000'), '3.96');
+    assert.equal(formatMistCompact('2995000000'), '3.00');
+    assert.equal(formatMistCompact('5000000'), '0.01');
+    assert.equal(formatMistCompact('4999999'), '<0.01');
+    assert.equal(formatMistCompact('9999999999'), '10.00');
+  });
+
+  it('does not present a tiny non-zero balance as zero', () => {
+    assert.equal(formatMist('100000'), '0.0001');
+    assert.equal(formatMistCompact('100000'), '<0.01');
+    assert.equal(formatMistCompact('1'), '<0.01');
+  });
+
+  it('keeps a sign and stays exact for balances past the safe integer range', () => {
+    assert.equal(formatMistCompact('-1500000000'), '-1.50');
+    assert.equal(formatMistCompact('-100000'), '>-0.01');
+    assert.equal(formatMistCompact('123456789012345678'), '123456789.01');
   });
 });

@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useCurrentAccount, useDAppKit, useWalletConnection } from '@mysten/dapp-kit-react';
 import { ConnectButton } from '@mysten/dapp-kit-react/ui';
 import { BALANCE_REFRESH } from '@/lib/balance-refresh';
-import { formatMist } from '@/lib/faucet';
+import { formatMist, formatMistCompact } from '@/lib/faucet';
 import { shortAddress } from '@/lib/packages';
 import type { NetworkName } from '@/lib/types';
 import GetSui from './GetSui';
@@ -36,7 +36,9 @@ export default function WalletBar({ prominent = false }: { prominent?: boolean }
     : account
       ? { label: walletName, address: account.address }
       : null;
-  const balance = useLiveBalance(method?.address ?? null, network);
+  const mist = useLiveBalance(method?.address ?? null, network);
+  const balance = mist === null ? null : formatMist(mist);
+  const compact = mist === null ? null : formatMistCompact(mist);
 
   const copy = async (value: string, label: string) => {
     try {
@@ -108,7 +110,7 @@ export default function WalletBar({ prominent = false }: { prominent?: boolean }
               className="flex min-w-0 flex-1 items-center gap-1.5 px-3.5 text-left"
             >
               <span className="truncate">{shortAddress(method.address)}</span>
-              <span className="shrink-0 opacity-80">{balance ?? '…'}{balance ? ' SUI' : ''}</span>
+              <span className="shrink-0 opacity-80" title={balance ? `${balance} SUI` : undefined}>{compact === null ? '…' : `${compact} SUI`}</span>
             </button>
             <button
               type="button"
@@ -222,17 +224,17 @@ export default function WalletBar({ prominent = false }: { prominent?: boolean }
 
 function useLiveBalance(owner: string | null, network: NetworkName) {
   const dAppKit = useDAppKit();
-  const [text, setText] = useState<string | null>(null);
+  const [mist, setMist] = useState<string | null>(null);
   const load = useCallback(async () => {
     if (!owner) {
-      setText(null);
+      setMist(null);
       return;
     }
     try {
       const response = await dAppKit.getClient(network).getBalance({ owner });
-      setText(formatMist(response.balance?.balance || '0'));
+      setMist(response.balance?.balance || '0');
     } catch {
-      setText(null);
+      setMist(null);
     }
   }, [dAppKit, network, owner]);
 
@@ -242,7 +244,7 @@ function useLiveBalance(owner: string | null, network: NetworkName) {
     window.addEventListener(BALANCE_REFRESH, refresh);
     return () => window.removeEventListener(BALANCE_REFRESH, refresh);
   }, [load]);
-  return text;
+  return mist;
 }
 
 function BurnerButton({ onCreate }: { onCreate: () => void }) {

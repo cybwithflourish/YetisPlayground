@@ -6,6 +6,7 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 export const PENDING_MS = 2 * 60 * 1000;
 export const HOUR_MS = 60 * 60 * 1000;
 export const MIST_PER_SUI = BigInt('1000000000');
+const MIST_PER_HUNDREDTH = MIST_PER_SUI / BigInt(100);
 export const DEFAULT_FAUCET_MIST = BigInt(2) * MIST_PER_SUI;
 /** The paying wallet must hold at least this much before a drip is offered. */
 export const MIN_FAUCET_RESERVE_MIST = BigInt(5) * MIST_PER_SUI;
@@ -57,6 +58,24 @@ export function formatMist(mist: string | bigint): string {
   const whole = abs / MIST_PER_SUI;
   const fraction = (abs % MIST_PER_SUI).toString().padStart(9, '0').replace(/0+$/, '');
   const text = fraction ? `${whole}.${fraction}` : `${whole}`;
+  return negative ? `-${text}` : text;
+}
+
+/**
+ * SUI amount for the collapsed wallet pill, rounded half up to 2 decimal places.
+ * Exact zero is "0". A non-zero amount that would show as 0.00 is "<0.01"
+ * (or ">-0.01" when negative) so dust is not presented as an empty balance.
+ */
+export function formatMistCompact(mist: string | bigint): string {
+  const value = typeof mist === 'bigint' ? mist : BigInt(mist);
+  const negative = value < BigInt(0);
+  const abs = negative ? value * BigInt(-1) : value;
+  if (abs === BigInt(0)) return '0';
+  const hundredths = (abs + MIST_PER_HUNDREDTH / BigInt(2)) / MIST_PER_HUNDREDTH;
+  if (hundredths === BigInt(0)) return negative ? '>-0.01' : '<0.01';
+  const whole = hundredths / BigInt(100);
+  const fraction = (hundredths % BigInt(100)).toString().padStart(2, '0');
+  const text = `${whole}.${fraction}`;
   return negative ? `-${text}` : text;
 }
 
