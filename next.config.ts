@@ -7,6 +7,8 @@ execFileSync(process.execPath, ["scripts/patch-sui-move-builder.mjs"], { stdio: 
 execFileSync(process.execPath, ["scripts/build-preview-runtime.mjs"], { stdio: "inherit" });
 
 const nextConfig: NextConfig = {
+  // pg and ioredis use Node builtins. Leaving them external avoids a broken server bundle.
+  serverExternalPackages: ["pg", "ioredis"],
   // The full-stack preview runs in a sandboxed iframe with an opaque origin, so its runtime modules need CORS.
   async headers() {
     return [

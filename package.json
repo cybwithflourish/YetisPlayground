@@ -5,10 +5,11 @@
   "license": "GPL-3.0-only",
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "tsx scripts/db-migrate.ts --if-configured && next build",
     "start": "next start",
     "lint": "eslint",
     "test": "tsx --test src/**/*.test.ts",
+    "db:migrate": "tsx scripts/db-migrate.ts",
     "postinstall": "node scripts/patch-sui-move-builder.mjs",
     "check:guides": "tsx scripts/check-guides.ts"
   },
@@ -18,7 +19,9 @@
     "@mysten/sui": "^3.1.2",
     "@vercel/analytics": "^2.0.1",
     "@zktx.io/sui-move-builder": "^0.5.1",
+    "ioredis": "^6.2.0",
     "next": "16.5.1",
+    "pg": "^8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "sucrase": "^3.35.1"
@@ -26,6 +29,7 @@
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.5",
     "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "esbuild": "^0.28.2",

@@ -1,14 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { createHash } from 'node:crypto';
+
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const PENDING_MS = 2 * 60 * 1000;
-const MIST_PER_SUI = BigInt('1000000000');
-export const DEFAULT_FAUCET_MIST = MIST_PER_SUI;
+export const HOUR_MS = 60 * 60 * 1000;
+export const MIST_PER_SUI = BigInt('1000000000');
+export const DEFAULT_FAUCET_MIST = BigInt(2) * MIST_PER_SUI;
 /** The paying wallet must hold at least this much before a drip is offered. */
-export const MIN_FAUCET_RESERVE_MIST = BigInt(3) * MIST_PER_SUI;
+export const MIN_FAUCET_RESERVE_MIST = BigInt(5) * MIST_PER_SUI;
+export const DEFAULT_DAILY_CAP_SUI = 100;
+export const DEFAULT_IP_LIMIT_PER_HOUR = 3;
+/** Used when FAUCET_IP_HASH_SALT is empty so a missing salt still never stores a raw IP. */
+export const DEFAULT_IP_HASH_SALT = 'yp-faucet-unset-salt';
 
-export function faucetReserveOk(balance: bigint): boolean {
-  return balance >= MIN_FAUCET_RESERVE_MIST;
+export const MSG_COOLDOWN = 'This address already received testnet SUI in the last 24 hours.';
+export const MSG_INFLIGHT = 'A drip for this address is already in progress.';
+export const MSG_IP_LIMIT = 'Too many drip requests from this network. Try again in about an hour.';
+export const MSG_DAILY_CAP = 'The faucet has reached its daily limit. Try again later.';
+export const MSG_STORE = 'The faucet store is unavailable.';
+
+export function faucetReserveOk(balance: bigint, minimum: bigint = MIN_FAUCET_RESERVE_MIST): boolean {
+  return balance >= minimum;
+}
+
+export function lowReserveMessage(minimum: bigint = MIN_FAUCET_RESERVE_MIST): string {
+  return `The faucet wallet needs at least ${formatMist(minimum)} SUI before it can send a drip.`;
 }
 
 export interface FaucetClaim {
@@ -16,6 +33,7 @@ export interface FaucetClaim {
   at: number;
   digest?: string;
   pending?: boolean;
+  token?: string;
 }
 
 export function claimDecision(
@@ -51,11 +69,82 @@ export function formatWait(ms: number): string {
   return `${total}s`;
 }
 
-export function parseFaucetAmount(raw: string | undefined): bigint {
+function parsePositiveInteger(raw: string | undefined, fallback: bigint, name: string): bigint {
   const trimmed = raw?.trim();
-  if (!trimmed) return DEFAULT_FAUCET_MIST;
+  if (!trimmed) return fallback;
   if (!/^\d+$/.test(trimmed) || trimmed === '0') {
-    throw new Error('FAUCET_AMOUNT_MIST must be a positive integer.');
+    throw new Error(`${name} must be a positive integer.`);
   }
   return BigInt(trimmed);
+}
+
+export function parseFaucetAmount(raw: string | undefined): bigint {
+  return parsePositiveInteger(raw, DEFAULT_FAUCET_MIST, 'FAUCET_AMOUNT_MIST');
+}
+
+export function parseMinReserve(raw: string | undefined): bigint {
+  return parsePositiveInteger(raw, MIN_FAUCET_RESERVE_MIST, 'FAUCET_MIN_RESERVE_MIST');
+}
+
+export function parseDailyCapMist(raw: string | undefined): bigint {
+  const trimmed = raw?.trim();
+  if (!trimmed) return BigInt(DEFAULT_DAILY_CAP_SUI) * MIST_PER_SUI;
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error('FAUCET_DAILY_CAP_SUI must be a non-negative integer.');
+  }
+  return BigInt(trimmed) * MIST_PER_SUI;
+}
+
+export function parseIpLimit(raw: string | undefined): number {
+  const trimmed = raw?.trim();
+  if (!trimmed) return DEFAULT_IP_LIMIT_PER_HOUR;
+  if (!/^\d+$/.test(trimmed) || trimmed === '0') {
+    throw new Error('FAUCET_IP_LIMIT_PER_HOUR must be a positive integer.');
+  }
+  const value = Number(trimmed);
+  if (!Number.isSafeInteger(value)) {
+    throw new Error('FAUCET_IP_LIMIT_PER_HOUR must be a positive integer.');
+  }
+  return value;
+}
+
+export interface FaucetLimits {
+  dailyCapMist: bigint;
+  ipLimit: number;
+  ipSalt: string;
+}
+
+export function faucetLimitsFromEnv(env: NodeJS.ProcessEnv = process.env): {
+  amount: bigint;
+  minimum: bigint;
+  limits: FaucetLimits;
+} {
+  return {
+    amount: parseFaucetAmount(env.FAUCET_AMOUNT_MIST),
+    minimum: parseMinReserve(env.FAUCET_MIN_RESERVE_MIST),
+    limits: {
+      dailyCapMist: parseDailyCapMist(env.FAUCET_DAILY_CAP_SUI),
+      ipLimit: parseIpLimit(env.FAUCET_IP_LIMIT_PER_HOUR),
+      ipSalt: ipHashSalt(env.FAUCET_IP_HASH_SALT),
+    },
+  };
+}
+
+export function ipHashSalt(raw: string | undefined): string {
+  const trimmed = raw?.trim();
+  return trimmed ? trimmed : DEFAULT_IP_HASH_SALT;
+}
+
+export function clientIp(headers: { get(name: string): string | null }): string {
+  const forwarded = headers.get('x-forwarded-for');
+  if (forwarded) {
+    const first = forwarded.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  const real = headers.get('x-real-ip')?.trim();
+  return real || 'unknown';
+}
+
+export function hashClientIp(ip: string, salt: string): string {
+  return createHash('sha256').update(`${salt}\0${ip}`).digest('hex');
 }

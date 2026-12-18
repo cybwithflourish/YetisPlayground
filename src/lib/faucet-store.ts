@@ -10,6 +10,8 @@ export type FaucetTable = Record<string, FaucetClaim>;
 let chain: Promise<unknown> = Promise.resolve();
 
 function storePath(): string {
+  // Tests use a separate file. The name stays a static path so the server bundle does not trace the whole repo.
+  if (process.env.FAUCET_CLAIM_FILE === 'test') return path.join(process.cwd(), '.data', 'faucet-claims.test.json');
   if (process.env.VERCEL) return path.join(tmpdir(), 'yeti-faucet-claims.json');
   return path.join(process.cwd(), '.data', 'faucet-claims.json');
 }

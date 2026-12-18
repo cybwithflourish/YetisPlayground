@@ -17,6 +17,7 @@ interface FaucetStatus {
   funded: boolean;
   balanceMist: string | null;
   amountMist: string | null;
+  minReserveMist: string | null;
   nextAt: number | null;
   inflight: boolean;
 }
@@ -70,6 +71,7 @@ export default function GetSui({ dismissed = false, onOpen }: { dismissed?: bool
 
   const waiting = status?.nextAt != null && status.nextAt > now;
   const amountLabel = status?.amountMist ? `${formatMist(status.amountMist)} SUI` : 'testnet SUI';
+  const reserveFloor = status?.minReserveMist ? formatMist(status.minReserveMist) : '5';
 
   const request = async () => {
     if (!recipient) return;
@@ -159,7 +161,7 @@ export default function GetSui({ dismissed = false, onOpen }: { dismissed?: bool
               {status?.enabled && !status.funded && (
                 <p className="mt-3 text-[#A3A39C]">
                   {status.balanceMist
-                    ? `The faucet wallet has ${formatMist(status.balanceMist)} SUI. It needs at least 3 before anyone can request.`
+                    ? `The faucet wallet has ${formatMist(status.balanceMist)} SUI. It needs at least ${reserveFloor} before anyone can request.`
                     : 'The faucet key on the server could not be read.'}
                 </p>
               )}

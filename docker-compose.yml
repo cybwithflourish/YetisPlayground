@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Local Postgres and Valkey for the faucet. The password below is for this Compose file only.
+#
+# Databases, then the app on the host:
+#   docker compose up -d postgres valkey
+#   npm run db:migrate && npm run dev
+#
+# The whole stack from source:
+#   docker compose up --build
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: faucet
+      POSTGRES_PASSWORD: faucet
+      POSTGRES_DB: faucet
+    ports:
+      - "5432:5432"
+    volumes:
+      - yp-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U faucet -d faucet"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    command: ["valkey-server", "--appendonly", "yes", "--dir", "/data"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - yp-valkey:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: postgres://faucet:faucet@postgres:5432/faucet
+      VALKEY_URL: redis://valkey:6379
+      FAUCET_PRIVATE_KEY: ${FAUCET_PRIVATE_KEY:-}
+      FAUCET_AMOUNT_MIST: ${FAUCET_AMOUNT_MIST:-2000000000}
+      FAUCET_MIN_RESERVE_MIST: ${FAUCET_MIN_RESERVE_MIST:-5000000000}
+      FAUCET_DAILY_CAP_SUI: ${FAUCET_DAILY_CAP_SUI:-100}
+      FAUCET_IP_LIMIT_PER_HOUR: ${FAUCET_IP_LIMIT_PER_HOUR:-3}
+      FAUCET_IP_HASH_SALT: ${FAUCET_IP_HASH_SALT:-}
+      PG_CA_CERT: ${PG_CA_CERT:-}
+      VALKEY_CA_CERT: ${VALKEY_CA_CERT:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+
+volumes:
+  yp-postgres:
+  yp-valkey:

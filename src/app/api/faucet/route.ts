@@ -4,8 +4,8 @@ import { SuiGrpcClient } from '@mysten/sui/grpc';
 import { Transaction } from '@mysten/sui/transactions';
 import { isValidSuiAddress, normalizeSuiAddress } from '@mysten/sui/utils';
 import { readDeployOutcome } from '@/lib/deploy';
-import { claimDecision, faucetReserveOk, parseFaucetAmount } from '@/lib/faucet';
-import { updateClaims } from '@/lib/faucet-store';
+import { clientIp, faucetLimitsFromEnv, faucetReserveOk, lowReserveMessage, MIN_FAUCET_RESERVE_MIST, MSG_STORE } from '@/lib/faucet';
+import { enforceDrip, readClaimGate } from '@/lib/faucet-enforce';
 import { keypairFromSecret } from '@/lib/signer';
 
 export const runtime = 'nodejs';
@@ -21,27 +21,35 @@ function recipientFrom(value: unknown): string | null {
   return normalizeSuiAddress(value);
 }
 
+function configuredLimits() {
+  try {
+    return faucetLimitsFromEnv();
+  } catch {
+    return null;
+  }
+}
+
 export async function GET(request: Request) {
   const address = new URL(request.url).searchParams.get('address');
   const enabled = faucetEnabled();
-  const reserve = enabled ? await reserveStatus() : { funded: false, balanceMist: null as string | null };
-  if (!address) {
-    return Response.json({ enabled, ...reserve, amountMist: enabled ? amountText() : null });
-  }
-  const recipient = recipientFrom(address);
-  if (!recipient) return Response.json({ error: 'That is not a Sui address.' }, { status: 400 });
-  let decision: ReturnType<typeof claimDecision> = { ok: true };
-  try {
-    decision = await updateClaims(async (table) => claimDecision(table[recipient], Date.now()));
-  } catch {
-    decision = { ok: true };
-  }
-  return Response.json({
+  const config = configuredLimits();
+  const minimum = config?.minimum ?? MIN_FAUCET_RESERVE_MIST;
+  const reserve = enabled ? await reserveStatus(minimum) : { funded: false, balanceMist: null as string | null };
+  const base = {
     enabled,
     ...reserve,
-    amountMist: enabled ? amountText() : null,
-    nextAt: decision.ok ? null : decision.nextAt,
-    inflight: decision.ok ? false : Boolean(decision.inflight),
+    amountMist: enabled && config ? config.amount.toString() : null,
+    minReserveMist: minimum.toString(),
+  };
+  if (!address) return Response.json(base);
+  const recipient = recipientFrom(address);
+  if (!recipient) return Response.json({ error: 'That is not a Sui address.' }, { status: 400 });
+  const gate = await readClaimGate(recipient);
+  if (gate.state === 'down') return Response.json({ error: MSG_STORE }, { status: 503 });
+  return Response.json({
+    ...base,
+    nextAt: gate.state === 'wait' ? gate.nextAt : null,
+    inflight: gate.state === 'wait' ? gate.inflight : false,
   });
 }
 
@@ -59,53 +67,29 @@ export async function POST(request: Request) {
   const recipient = recipientFrom(body.address);
   if (!recipient) return Response.json({ error: 'That is not a Sui address.' }, { status: 400 });
 
-  let amount: bigint;
+  const config = configuredLimits();
+  if (!config) return Response.json({ error: 'The faucet is not ready.' }, { status: 500 });
+
   let keypair;
   try {
-    amount = parseFaucetAmount(process.env.FAUCET_AMOUNT_MIST);
     keypair = keypairFromSecret(process.env.FAUCET_PRIVATE_KEY ?? '');
   } catch {
     return Response.json({ error: 'The faucet is not ready.' }, { status: 500 });
   }
 
-  const reserve = await reserveStatus();
+  const reserve = await reserveStatus(config.minimum);
   if (!reserve.funded) {
-    return Response.json({ error: 'The faucet wallet needs at least 3 SUI before it can send a drip.' }, { status: 503 });
+    return Response.json({ error: lowReserveMessage(config.minimum) }, { status: 503 });
   }
 
   try {
-    const result = await updateClaims(async (table, commit) => {
-      const now = Date.now();
-      const decision = claimDecision(table[recipient], now);
-      if (!decision.ok) {
-        return {
-          status: decision.inflight ? 409 : 429,
-          error: decision.inflight
-            ? 'A drip for this address is already in progress.'
-            : 'This address already received testnet SUI in the last 24 hours.',
-          nextAt: decision.nextAt,
-        };
-      }
-
-      table[recipient] = { address: recipient, at: now, pending: true };
-      commit();
-
-      try {
-        const sent = await sendTestnetSui(keypair, recipient, amount);
-        if (!sent.ok) {
-          delete table[recipient];
-          return { status: 502, error: sent.error, digest: sent.digest };
-        }
-        table[recipient] = { address: recipient, at: Date.now(), digest: sent.digest };
-        return { status: 200, digest: sent.digest, amountMist: amount.toString() };
-      } catch (error) {
-        delete table[recipient];
-        commit();
-        const message = error instanceof Error ? error.message : 'The drip could not be sent.';
-        return { status: 502, error: message };
-      }
+    const result = await enforceDrip({
+      address: recipient,
+      ip: clientIp(request.headers),
+      amount: config.amount,
+      limits: config.limits,
+      send: () => sendTestnetSui(keypair, recipient, config.amount),
     });
-
     const { status, ...payload } = result;
     return Response.json(payload, { status });
   } catch {
@@ -113,24 +97,16 @@ export async function POST(request: Request) {
   }
 }
 
-async function reserveStatus(): Promise<{ funded: boolean; balanceMist: string | null }> {
+async function reserveStatus(minimum: bigint): Promise<{ funded: boolean; balanceMist: string | null }> {
   try {
     const keypair = keypairFromSecret(process.env.FAUCET_PRIVATE_KEY ?? '');
     const client = new SuiGrpcClient({ network: 'testnet', baseUrl: TESTNET_URL });
     const response = await client.getBalance({ owner: keypair.toSuiAddress() });
     const raw = response.balance?.balance || '0';
     const balance = BigInt(raw);
-    return { funded: faucetReserveOk(balance), balanceMist: balance.toString() };
+    return { funded: faucetReserveOk(balance, minimum), balanceMist: balance.toString() };
   } catch {
     return { funded: false, balanceMist: null };
-  }
-}
-
-function amountText(): string | null {
-  try {
-    return parseFaucetAmount(process.env.FAUCET_AMOUNT_MIST).toString();
-  } catch {
-    return null;
   }
 }
 

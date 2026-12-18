@@ -27,6 +27,40 @@ Open [http://localhost:3000](http://localhost:3000).
 
 For Run in Node locally, `npm run dev` inside `runner/` serves `http://localhost:5173`, which yp. uses in development.
 
+## Local development with Docker
+
+Postgres and Valkey enforce the drip when `DATABASE_URL` is set. With that variable empty, `npm run dev` keeps the JSON claim file and does not need either service.
+
+Start the databases, then run the app on the host:
+
+```bash
+docker compose up -d postgres valkey
+```
+
+Copy `.env.example` to `.env.local` and point the app at the published ports:
+
+```bash
+DATABASE_URL=postgres://faucet:faucet@127.0.0.1:5432/faucet
+VALKEY_URL=redis://127.0.0.1:6379
+```
+
+Apply the schema and start the dev server:
+
+```bash
+npm run db:migrate
+npm run dev
+```
+
+Postgres listens on port 5432 and Valkey on port 6379. Claims live in `faucet_claims`. Each attempt is written to `faucet_requests`.
+
+Run the whole stack from source, including the production build:
+
+```bash
+docker compose up --build
+```
+
+The app listens on port 3000. The image build skips migrations because `DATABASE_URL` is unset there. On startup the container applies them when Compose sets `DATABASE_URL`, then serves the production build. Compose reads `FAUCET_PRIVATE_KEY` from the shell or from a `.env` file in this directory. The database password in `docker-compose.yml` is for that local file only.
+
 ## What you can do
 
 - Create a project: Move package, Move + React (lightweight), Next.js + Sui, Astro + Sui, Vite + React + Sui, or a blank workspace. Move and Move + React run in the browser. The others open in Run in Node.
@@ -54,20 +88,22 @@ The in-app drip is off until the server has a testnet key. Copy `.env.example` t
 
 ```bash
 FAUCET_PRIVATE_KEY=
-FAUCET_AMOUNT_MIST=1000000000
+FAUCET_AMOUNT_MIST=2000000000
+FAUCET_MIN_RESERVE_MIST=5000000000
 ```
 
-`FAUCET_PRIVATE_KEY` is the key that pays the drip. Leave it empty and the request button stays hidden. `FAUCET_AMOUNT_MIST` is optional and defaults to `1000000000` (1 SUI). An address can receive one drip each 24 hours. Do not commit a real key.
+`FAUCET_PRIVATE_KEY` is the key that pays the drip. Leave it empty and the request button stays hidden. `FAUCET_AMOUNT_MIST` is optional and defaults to `2000000000` (2 SUI). `FAUCET_MIN_RESERVE_MIST` defaults to `5000000000` (5 SUI). An address can receive one drip each 24 hours. With Postgres configured, the server also caps the faucet at `FAUCET_DAILY_CAP_SUI` (default 100 SUI) over a rolling 24 hours, and Valkey limits each IP to `FAUCET_IP_LIMIT_PER_HOUR` requests (default 3). Do not commit a real key.
 
 ## Scripts
 
 | Command | What it does |
 | --- | --- |
 | `npm run dev` | Start the Next.js dev server |
-| `npm run build` | Production build |
+| `npm run build` | Production build. Applies `db/migrations` when `DATABASE_URL` is set, including on Vercel, and skips them when it is empty. |
 | `npm start` | Serve the production build |
 | `npm test` | Run the Node test files under `src/lib` |
 | `npm run lint` | Run ESLint |
+| `npm run db:migrate` | Apply SQL files in `db/migrations`. Fails when `DATABASE_URL` is unset. |
 
 Build compiles the package for publish. Test runs `#[test]` functions with the full Move builder. Interact reads a package from the selected network.
 

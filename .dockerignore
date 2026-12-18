@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-only
+node_modules
+.next
+.git
+.github
+.data
+runner
+.env
+.env.*
+!.env.example
+.cursor
+.claude
+.agents
+.llms
+coverage
+*.log
+npm-debug.log*
