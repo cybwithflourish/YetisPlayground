@@ -4,17 +4,20 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { ThemeToggle, Wordmark } from '@/components/Theme';
 
 export default function TopBar({
-  children,
+  children = null,
   leading,
   primary,
 }: {
-  children: React.ReactNode;
+  children?: React.ReactNode;
   leading?: React.ReactNode;
   primary?: React.ReactNode;
 }) {
+  const pathname = usePathname();
+  const onDocs = pathname === '/docs' || pathname.startsWith('/docs/');
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -69,6 +72,13 @@ export default function TopBar({
             </button>
           </div>
           <div className={`${open ? 'flex' : 'hidden'} absolute left-0 right-0 top-[calc(100%+0.5rem)] z-40 max-h-[70dvh] flex-col gap-3 overflow-auto rounded-[22px] p-3 md:static md:z-auto md:ml-auto md:flex md:max-h-none md:flex-row md:items-center md:gap-2 md:overflow-visible md:bg-transparent md:p-0`} style={open ? { background: '#1B1B1F', border: '1px solid rgb(255 255 255 / 0.12)' } : undefined} onClick={closeAfterAction}>
+            <Link
+              href="/docs"
+              aria-current={onDocs ? 'page' : undefined}
+              className="inline-flex h-11 w-full items-center justify-center rounded-full bg-white/10 px-3.5 text-[13px] font-semibold text-white no-underline md:h-9 md:w-auto"
+            >
+              Docs
+            </Link>
             {children}
             <div data-keep-menu className="contents"><ThemeToggle /></div>
             <div className="hidden items-center gap-2 md:flex">{primary}</div>

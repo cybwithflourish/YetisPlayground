@@ -4,6 +4,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
 const WalletBar = dynamic(() => import('@/components/WalletBar'), { ssr: false });
@@ -279,6 +280,11 @@ export default function HomeScreen() {
         </h1>
         <p className="mt-5 max-w-xl text-[17px] leading-relaxed" style={{ color: 'var(--color-ink)' }}>
           From a single Move module to a full-stack Sui dApp. Code, test, sync with GitHub, and deploy without leaving your browser.
+        </p>
+        <p className="mt-4">
+          <Link href="/docs" className="text-[15px] font-medium underline underline-offset-4" style={{ color: 'var(--color-accent)' }}>
+            Docs
+          </Link>
         </p>
 
         <div className="mt-12 grid gap-4 md:grid-cols-3">

@@ -19,6 +19,11 @@ const nextConfig: NextConfig = {
       },
     ];
   },
+  // /docs reads the root docs/ folder at build time. Keep those files in the deploy trace.
+  outputFileTracingIncludes: {
+    '/docs': ['./docs/**/*'],
+    '/docs/[slug]': ['./docs/**/*'],
+  },
   turbopack: {
     rules: {
       "*.css": {
